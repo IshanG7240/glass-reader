@@ -181,4 +181,4 @@ Write-Host '  ! claude-read    from inside Claude Code (sessions started from no
 if ($Hook) { Write-Host '  Answers of 250+ words are queued automatically, with a notification.' }
 Write-Host ''
 Write-Host "For web pages, once per browser: chrome://extensions (edge://, brave://) > Developer mode >"
-Write-Host "Load unpacked > $(Join-Path $AppDir 'extension\browser')"
+Write-Host "Load unpacked > $(Join-Path $AppDir 'dist\glass-reader-extension'), then Connect on the page that opens."

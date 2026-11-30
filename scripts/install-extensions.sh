@@ -4,8 +4,8 @@
 #     Cursor, whichever you have
 #   * registers the browser helper (bin/browser-host.js) with Brave, Chrome and
 #     Chromium so the browser extension can talk to it (native messaging; no network)
-#   * the browser extension itself you load once by hand (Developer mode → Load
-#     unpacked → extension/browser); browsers don't allow installing it from a script
+#   * builds the browser extension (dist/glass-reader-extension), which you load once by
+#     hand; browsers don't allow installing it from a script
 #
 # Usage:  scripts/install-extensions.sh
 #         scripts/install-extensions.sh --uninstall
@@ -13,7 +13,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_NAME=com.glassreader.host
-EXT_ID=djjikkodnddhgoomkibakahammkgdppj   # fixed by the "key" in extension/browser/manifest.json
+EXT_ID=djjikkodnddhgoomkibakahammkgdppj   # fixed by KEY in scripts/build-extension.js
 SHARE="$HOME/.local/share/glass-reader"
 HOST_DIRS=(
   "$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts"
@@ -90,11 +90,14 @@ EOF
   echo "Registered the browser helper in $d"
 done
 
+(cd "$APP_DIR" && node scripts/build-extension.js)
+
 cat <<EOF
 
 One step left, in each browser you use (Brave: brave://extensions, Chrome: chrome://extensions):
   1. turn on Developer mode (top right)
-  2. Load unpacked → choose  $APP_DIR/extension/browser
+  2. Load unpacked → choose  $APP_DIR/dist/glass-reader-extension
+  3. on the page that opens (or right-click its button → Options), click Connect
 VS Code / Cursor windows that were already open pick the extension up after
 "Developer: Reload Window" (or a restart).
 EOF

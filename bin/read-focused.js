@@ -5,7 +5,7 @@
 // itself, in ~/.cache/glass-reader/focus/:
 //   kitty             kitty_focus_watcher.py   → the Claude Code session in that tab
 //   VS Code / Cursor  extension/vscode         → the open file (or the selection)
-//   Brave / Chrome    extension/browser        → the article, GitHub README, or selection
+//   Brave / Chrome    extension/standalone     → the article, GitHub README, or selection
 // Records can be stale, so at the key press the apps with a socket are asked directly;
 // kitty's record is the fallback. VS Code
 // and the browser are asked for their content over a private Unix socket. Nothing
@@ -15,7 +15,7 @@
 //   --print   write the document and print its path instead of opening it
 //   --from    ask that kind of app, the focused one first (Windows: the reader knows which
 //             window has focus and says so; also for testing)
-//   --name    what to call it in messages (Windows, where the helper can't tell)
+//   --name    that one, if it's there (Windows); also what to call it in messages
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -240,9 +240,11 @@ async function main(args) {
   const print = has('--print');
 
   const all = records();
-  const mine = all.filter((r) => r.app === from).sort(byNewest);
+  const name = argVal('--name');
+  let mine = all.filter((r) => r.app === from).sort(byNewest);
+  if (mine.some((r) => r.name === name)) mine = mine.filter((r) => r.name === name);
   const { rec, how } = from ? { rec: (await choose(mine)).rec || mine[0], how: 'from' } : await choose(all);
-  if (rec && argVal('--name')) rec.name = argVal('--name');
+  if (rec && name) rec.name = name;
   if (!print) logLine(['PICK', rec ? `${rec.name || rec.app} (${how})` : 'nothing focused → picker']);
 
   if (!rec) return print ? console.log('Nothing focused that Glass Reader knows; would open the picker.') : claude.main(['--pick']);

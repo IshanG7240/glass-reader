@@ -1,4 +1,4 @@
-// Native messaging host for the Glass Reader browser extension (extension/browser).
+// Native messaging host for the Glass Reader browser extension (extension/standalone).
 //
 // The browser starts this when the extension connects, and it lives as long as the
 // browser does. It does two things:
@@ -26,7 +26,7 @@ const SOCK = process.platform === 'win32'
   : path.join(DIR, ID + '.sock');
 
 // The browser that started us, for messages ("from Brave").
-const name = (() => {
+let name = (() => {
   try {
     const cmd = fs.readFileSync(`/proc/${process.ppid}/cmdline`, 'utf8');
     if (/brave/i.test(cmd)) return 'Brave';
@@ -68,7 +68,9 @@ process.stdin.on('data', (chunk) => {
     try { msg = JSON.parse(inbuf.subarray(4, 4 + n).toString('utf8')); } catch { /* ignore */ }
     inbuf = inbuf.subarray(4 + n);
     if (!msg) continue;
-    if (msg.type === 'focus') record({ focused: !!msg.focused });
+    if (msg.type === 'hello') { // which browser this is, where /proc couldn't say (Windows)
+      if (name === 'the browser' && typeof msg.name === 'string') { name = msg.name.slice(0, 20); record({ name }); }
+    } else if (msg.type === 'focus') record({ focused: !!msg.focused });
     else if (msg.type === 'ack' && acked.has(msg.id)) acked.get(msg.id)();
     else if (msg.type === 'focusState' && waiting.has(msg.id)) { record({ focused: !!msg.focused }); waiting.get(msg.id)(msg); waiting.delete(msg.id); }
     else if (msg.type === 'page') {

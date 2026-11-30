@@ -3,8 +3,9 @@
 // install-extensions.sh does on Linux). Run by install-windows.ps1.
 //
 //   * registers the browser helper (bin/browser-host.js) with Chrome, Edge, Brave and
-//     Chromium for your user, so the extension in extension/browser can talk to it
-//     (native messaging; no network). You load that extension once by hand.
+//     Chromium for your user, so the browser extension can talk to it
+//     (native messaging; no network). It is built here (dist/glass-reader-extension);
+//     you load it once by hand.
 //   * builds the VS Code extension (extension/vscode) and installs it into VS Code and
 //     Cursor, whichever you have
 //
@@ -21,7 +22,7 @@ if (process.platform !== 'win32') { console.error('This is for Windows; use scri
 
 const ROOT = path.join(__dirname, '..');
 const HOST_NAME = 'com.glassreader.host';
-const EXT_ID = 'djjikkodnddhgoomkibakahammkgdppj'; // fixed by the "key" in extension/browser/manifest.json
+const EXT_ID = 'djjikkodnddhgoomkibakahammkgdppj'; // fixed by KEY in scripts/build-extension.js
 const DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'glass-reader', 'browser-host');
 const BROWSERS = ['Google\\Chrome', 'Microsoft\\Edge', 'BraveSoftware\\Brave-Browser', 'Chromium'];
 const key = (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`;
@@ -45,6 +46,8 @@ async function install() {
   }, null, 2) + '\n');
   for (const b of BROWSERS) reg(['add', key(b), '/ve', '/t', 'REG_SZ', '/d', manifest, '/f']);
   console.log('  registered the browser helper (Chrome, Edge, Brave, Chromium)');
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build-extension.js')], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true });
+  console.log('  built the browser extension');
 
   const pkg = require(path.join(ROOT, 'extension', 'vscode', 'package.json'));
   const zip = new JSZip();
