@@ -11,7 +11,7 @@
 //                                              glass-reader.cmd (same arguments as main.js)
 //
 // Usage: node windows/reader.js [--background | --toggle | --show | --hide | --quit |
-//                                --claude-picker | --queue FILE | FILE]
+//                                --claude-picker | --queue FILE | --error=TEXT | FILE]
 //        first start only: --toggle-key=Control+Alt+R --read-key=Control+Alt+C ('none' for none)
 
 const fs = require('node:fs');
@@ -23,6 +23,7 @@ const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const claude = require('../bin/claude-to-reader.js');
 const shared = require('../bin/shared-store.js');
+const focus = require('../bin/read-focused.js');
 
 const ROOT = path.join(__dirname, '..');
 const MAX_BYTES = 300 * 1024 * 1024;
@@ -60,6 +61,7 @@ function parseArgs(argv, cwd = process.cwd()) {
     else if (a === '--claude-picker') out.action = 'picker';
     else if (a === '--fetching') out.action = 'fetching';
     else if (a.startsWith('--note=')) out.note = a.slice(7); // "title\nwords" from the Claude hook
+    else if (a.startsWith('--error=')) { out.action = 'error'; out.error = a.slice(8); }
     else if (a.startsWith('--toggle-key=')) out.toggleKey = a.slice(13);
     else if (a.startsWith('--read-key=')) out.readKey = a.slice(11);
     else if (!a.startsWith('-')) {
@@ -86,6 +88,8 @@ const hotkeys = { toggle: 'Control+Alt+R', read: 'Control+Alt+C' };
 const files = new Map(); // id -> path: the documents the page may fetch
 const dialogs = new Map(); // open-file dialog id -> reply
 let wallpaper = null;
+let backdrop = null; // the screen as it was when the reader last came up (host.cs)
+let backdropCount = 0;
 
 const cmd = (o) => { if (host && !host.stdin.destroyed) host.stdin.write(JSON.stringify(o) + '\n'); };
 const post = (m) => cmd({ c: 'post', json: JSON.stringify(m) });
@@ -149,17 +153,32 @@ function showPicker() {
   show({ skipInbox: true });
 }
 
-// Ctrl+Alt+C: the Claude Code session in the window you were looking at (host.cs took a
-// snapshot of it before showing anything), else the picker.
+// Apps that can say what they show: their window's program → [kind, name].
+const APPS = {
+  chrome: ['browser', 'Chrome'], msedge: ['browser', 'Edge'], brave: ['browser', 'Brave'], chromium: ['browser', 'Chromium'],
+  vivaldi: ['browser', 'Vivaldi'], code: ['vscode', 'VS Code'], 'code - insiders': ['vscode', 'VS Code'], cursor: ['vscode', 'Cursor'],
+};
+
+// Ctrl+Alt+C: whatever the window you were looking at shows (host.cs took a snapshot of
+// it before showing anything). A browser or editor with its Glass Reader extension: the
+// page or the file. Otherwise the Claude Code session in that window, else the picker.
 function readFocused(snap) {
   try {
     const table = snap ? claude.winTable(snap) : null;
+    const [kind, name] = (table && APPS[(table.name.get(table.fg) || '').toLowerCase()]) || [];
+    if (kind && focus.records().some((r) => r.app === kind)) {
+      debug('read-focused', name);
+      // Its own process: reading a page takes a moment, and it talks back over the pipe.
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'read-focused.js'), '--from', kind, '--name', name], { stdio: 'ignore', windowsHide: true });
+      child.on('error', (err) => debug('read-focused failed:', err.message));
+      return undefined;
+    }
     const f = table && table.fg !== host?.pid ? claude.focusedSessionWin(table) : {};
     debug('read-focused', table?.fg, JSON.stringify(table?.title || ''), f.session?.sessionId || (f.several ? `${f.several} sessions` : 'none'));
     const doc = f.session ? claude.docForSession(f.session.sessionId) : null;
     if (doc) { inbox = null; sendOpen(doc.file); return show({ skipInbox: true }); }
   } catch (err) { debug('read-focused failed:', err.message); }
-  showPicker();
+  return showPicker();
 }
 
 let quitting = false;
@@ -178,6 +197,10 @@ function handleArgs(argv, cwd) {
   if (a.action === 'quit') return quit();
   if (a.action === 'capture' && DEBUG) return cmd({ c: 'capture', path: a.capture });
   if (a.action === 'queue' && a.file) return queue(a.file, a.note);
+  if (a.action === 'error') {
+    if (rendererReady) send('fetching-off');
+    return cmd({ c: 'balloon', title: 'Glass Reader', text: String(a.error).slice(0, 250) });
+  }
   if (a.action === 'picker') return showPicker();
   if (a.action === 'fetching') {
     if (rendererReady && Date.now() - lastOpenAt > 5000) send('fetching');
@@ -204,7 +227,7 @@ async function onInvoke(ch, args) {
       return p ? docRef(p) : null;
     }
     case 'read-path': try { return docRef(String(args[0])); } catch { return null; }
-    case 'wallpaper': return wallpaper ? `${base}/__wallpaper` : null;
+    case 'wallpaper': return wallUrl();
     case 'claude-sessions': try { return claude.sessionSummaries(); } catch { return []; }
     case 'claude-open':
       try {
@@ -218,8 +241,10 @@ async function onInvoke(ch, args) {
   }
 }
 
-function onPage(m) {
+function onPage(m, dropped = []) {
   if (!m || typeof m !== 'object') return;
+  // Where a dropped file lives (host.cs reads it from the File the page sent along).
+  if (m.kind === 'file-path') return post({ kind: 'reply', id: m.id, ch: m.kind, result: dropped[0] || null });
   if (m.kind === 'invoke') {
     onInvoke(m.ch, m.args || []).then(
       (result) => post({ kind: 'reply', id: m.id, ch: m.ch, result: result ?? null }),
@@ -278,7 +303,12 @@ function onHost(line) {
   let m;
   try { m = JSON.parse(line); } catch { return debug('host says:', line); }
   switch (m.t) {
-    case 'msg': return onPage(m.data);
+    case 'msg': return onPage(m.data, m.files);
+    case 'backdrop':
+      backdrop = m.path;
+      backdropCount++;
+      return send('wallpaper', wallUrl());
+    case 'zoom': return send('toast', `Interface ${m.percent}%${m.percent === 100 ? '' : ' · Ctrl+0 resets'}`);
     case 'state': visible = !!m.visible; return debug('visible', visible);
     case 'ready':
       hostReady = true;
@@ -312,6 +342,9 @@ let onHostReady = null;
 
 // ---------- the local server ----------
 
+// What the see-through backgrounds show: the screen behind, else the desktop's picture.
+const wallUrl = () => (backdrop || wallpaper ? `${base}/__wallpaper?n=${backdropCount}` : null);
+
 function findWallpaper() {
   try {
     const out = execFileSync('reg', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'WallPaper'], { encoding: 'utf8', windowsHide: true });
@@ -344,7 +377,10 @@ function onRequest(req, res) {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(JSON.stringify({ dir: shared.DIR, values: shared.loadAll() }));
   }
-  if (rest === '__wallpaper') return wallpaper ? serveFile(res, wallpaper, path.extname(wallpaper) ? undefined : 'image/jpeg') : res.writeHead(404).end();
+  if (rest === '__wallpaper') {
+    const p = backdrop || wallpaper;
+    return p ? serveFile(res, p, path.extname(p) ? undefined : 'image/jpeg') : res.writeHead(404).end();
+  }
   if (rest.startsWith('__file/')) { const p = files.get(rest.slice(7)); return p ? serveFile(res, p, 'application/octet-stream') : res.writeHead(404).end(); }
   if (rest === '__img') {
     // Images referenced by an open document (./diagram.png in Markdown). Images only.

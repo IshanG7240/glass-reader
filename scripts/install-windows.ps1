@@ -10,6 +10,8 @@
   - installs the npm dependencies
   - downloads Microsoft's WebView2 SDK (three signed DLLs) into %LOCALAPPDATA%\glass-reader
   - puts bin\ on your user PATH, for the claude-read and glass-reader commands
+  - connects Ctrl+Alt+C to your browsers and editors: registers the browser helper and
+    installs the VS Code / Cursor extension (scripts\windows-extensions.js)
   - starts the reader at sign-in, hidden in the background, and adds it to the Start menu
   - starts it now
 
@@ -110,6 +112,7 @@ if ($Uninstall) {
   Stop-Reader; Step 'stopped it'
   Remove-Item $Startup, $StartMenu -ErrorAction SilentlyContinue; Step 'removed the Startup and Start menu shortcuts'
   Set-UserPath $false; Step 'removed bin\ from your PATH'
+  if (Test-Path (Join-Path $AppDir 'node_modules\jszip')) { node (Join-Path $AppDir 'scripts\windows-extensions.js') --uninstall | Out-Host }
   if (Set-Hook $false) { Step "removed the Stop hook from $Settings" }
   Write-Host "Done. Left in place: this folder, and $(Split-Path $SdkDir) (the WebView2 SDK and the reader's settings)."
   return
@@ -155,6 +158,9 @@ if ($Hook) {
   Step "removed an earlier Glass Reader Stop hook from $Settings"
 }
 
+node (Join-Path $AppDir 'scripts\windows-extensions.js') | Out-Host
+if ($LASTEXITCODE) { Write-Warning 'Ctrl+Alt+C for browsers and editors could not be set up; the rest still works.' }
+
 $keys = @("--toggle-key=$ToggleKey", "--read-key=$ReadKey")
 New-Shortcut $Startup (@('--background') + $keys) 'Glass Reader (in the background)'
 New-Shortcut $StartMenu $keys 'Glass Reader'
@@ -169,7 +175,10 @@ Step 'started it (the page icon in the tray)'
 $fmt = { param($k) if ($k -eq 'none') { '(none)' } else { $k -replace 'Control', 'Ctrl' } }
 Write-Host ''
 Write-Host 'Ready.'
-Write-Host "  $(& $fmt $ReadKey)   read the Claude Code session in the window you're looking at"
+Write-Host "  $(& $fmt $ReadKey)   read what you're looking at: a web page, an editor's file, a Claude Code session"
 Write-Host "  $(& $fmt $ToggleKey)   show / hide the reader"
 Write-Host '  ! claude-read    from inside Claude Code (sessions started from now on)'
 if ($Hook) { Write-Host '  Answers of 250+ words are queued automatically, with a notification.' }
+Write-Host ''
+Write-Host "For web pages, once per browser: chrome://extensions (edge://, brave://) > Developer mode >"
+Write-Host "Load unpacked > $(Join-Path $AppDir 'extension\browser')"

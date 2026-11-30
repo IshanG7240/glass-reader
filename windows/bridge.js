@@ -73,7 +73,15 @@
     openDialog: () => invoke('open-dialog'),
     readPath: (p) => invoke('read-path', p),
     wallpaper: () => invoke('wallpaper'),
-    pathForFile: () => null, // WebView2 doesn't reveal where a dropped file lives
+    // The page can't see where a dropped file lives, but the window can, if the File is handed to it.
+    pathForFile: (file) => new Promise((resolve) => {
+      if (!wv.postMessageWithAdditionalObjects) return resolve(null);
+      const id = ++seq;
+      pending.set(id, resolve);
+      setTimeout(() => { if (pending.delete(id)) resolve(null); }, 1500);
+      try { wv.postMessageWithAdditionalObjects({ kind: 'file-path', id }, [file]); } catch { pending.delete(id); resolve(null); }
+    }),
+    onWallpaper: on('wallpaper'),
     hide: () => send('hide'),
     quit: () => send('quit'),
     ready: () => send('ready'),

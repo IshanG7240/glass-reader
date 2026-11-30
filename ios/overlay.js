@@ -340,12 +340,12 @@
     }, { passive: true });
   }
 
-  // "Open a file" in the overlay: Markdown, HTML and text from Files.
+  // "Open a file" in the overlay: Markdown, HTML and text; the extension also PDF, Word and EPUB.
   function pickFile(D) {
     return new Promise((resolve) => {
       const input = D.createElement('input');
       input.type = 'file';
-      input.accept = '.md,.markdown,.txt,.html,.htm,text/*';
+      input.accept = `.md,.markdown,.txt,.html,.htm,text/*${EXTENSION ? ',.pdf,.docx,.epub' : ''}`;
       input.onchange = async () => {
         const f = input.files[0];
         resolve(f ? { name: f.name, data: new Uint8Array(await f.arrayBuffer()) } : null);

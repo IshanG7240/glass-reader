@@ -18,7 +18,7 @@ AI chats are where a lot of studying happens now, and chat windows are bad at lo
 
 - **Whole conversations** from ChatGPT, Claude and Gemini, read with your own sign-in. Formulas stay formulas, and generated images, canvases and artifacts come along.
 - **Any web page:** articles and newsletters (the article only), GitHub READMEs, issues and diffs, Google Docs.
-- **Files** (desktop app): PDF, EPUB, Word, Markdown, HTML, text.
+- **Files** (desktop apps and browser extension): PDF, EPUB, Word, Markdown, HTML, text.
 - **Five layouts:** Column, Book (two-page spread), Focus (the current passage bright, the rest faded), Cinema (one passage at a time) and Prompter (auto-scrolling).
 - **Ten backgrounds**, from see-through Glass to themes matched to the light in your room, with tuned size, line width and line height.
 - **Private:** everything happens on your device. No account, no server, no tracking.
@@ -33,7 +33,7 @@ Get it from the [latest release](https://github.com/IshanG7240/glass-reader/rele
 | **iPad, iPhone** (Safari) | [glass-reader.user.js](https://github.com/IshanG7240/glass-reader/releases/latest/download/glass-reader.user.js) | A READ tab on ChatGPT, Claude and Gemini conversations. [Install](#ipad-and-iphone-chatgpt-claude-and-gemini-conversations) |
 | **Android** | [glass-reader.apk](https://github.com/IshanG7240/glass-reader/releases/latest/download/glass-reader.apk) | Reads conversations straight from the ChatGPT, Claude and Gemini apps; opens anything you share. [Install](#android-chatgpt-claude-and-gemini-apps) |
 | **Linux desktop** | from source | The full app: files, a global hotkey that reads whatever window you're in, Claude Code sessions. [Set up](#linux-desktop-app) |
-| **Windows** (PowerShell, Windows Terminal) | from source | Claude Code sessions: a hotkey reads the session in the terminal tab you're looking at. Files too. [Set up](#windows-claude-code-in-powershell) |
+| **Windows desktop** | from source | Files, and a global hotkey that reads what you're looking at: web pages, editor files, Claude Code sessions. [Set up](#windows-desktop-app) |
 
 ## Using it
 
@@ -74,13 +74,13 @@ Glass Reader reads a page only when you ask it to (the button, the tab or the ho
 
 ## Browser extension (Chrome, Edge, Brave)
 
-A version that needs nothing else installed: no desktop app, no shortcuts to set up. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** reads the page again (a chat that has grown).
+A version that needs nothing else installed: no desktop app, no shortcuts to set up. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** reads the page again (a chat that has grown). It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
 
 **Install:** download [glass-reader-extension.zip](https://github.com/IshanG7240/glass-reader/releases/latest/download/glass-reader-extension.zip) and unzip it. Open `chrome://extensions` (`edge://extensions` in Edge), turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. The button may hide under the puzzle-piece menu; the pin puts it on the toolbar.
 
 **Permissions:** it asks only for `activeTab` and `scripting`, so the install prompt shows no "read all your data" warning: it sees a page only when you click its button there.
 
-**Under the hood:** it is the same reader as the iPad userscript (`ios/overlay.js`, built with `extension: true`) and reads pages with the same code as the desktop companion (`extension/browser/background.js`, from `captureTab()` on). PDFs and diagrams open in the desktop app only. Not on Firefox yet.
+**Under the hood:** it is the same reader as the iPad userscript (`ios/overlay.js`, built with `extension: true`, which also carries the PDF, Word, EPUB and diagram libraries) and reads pages with the same code as the desktop companion (`extension/browser/background.js`, from `captureTab()` on). Not on Firefox yet.
 
 ## iPad and iPhone: ChatGPT, Claude and Gemini conversations
 
@@ -208,9 +208,9 @@ Setup: `scripts/install-claude-hook.sh` adds the automatic Stop hook to `~/.clau
 
 Tuning: `GR_CLAUDE_MIN_WORDS=400` changes the threshold; `GR_CLAUDE_NOTIFY=0` turns off notifications.
 
-## Windows: Claude Code in PowerShell
+## Windows desktop app
 
-The reader on Windows, for Claude Code running in PowerShell / Windows Terminal. It is built from parts Windows already trusts (Node, Windows PowerShell and Microsoft's WebView2, which Windows 11 has built in) instead of Electron, so it works with **Smart App Control** on, which blocks Electron's unsigned `electron.exe`.
+The reader on Windows, with the same hotkeys as on Linux. It is built from parts Windows already trusts (Node, Windows PowerShell and Microsoft's WebView2, which Windows 11 has built in) instead of Electron, so it works with **Smart App Control** on, which blocks Electron's unsigned `electron.exe`.
 
 **Set up** (PowerShell 7, Node.js 18+):
 
@@ -222,11 +222,11 @@ scripts\install-windows.ps1 -ReadKey 'Control+Shift+F10' -ToggleKey 'Control+Shi
 scripts\install-windows.ps1 -Uninstall
 ```
 
-It runs `npm install`, downloads Microsoft's WebView2 SDK (three signed DLLs, into `%LOCALAPPDATA%\glass-reader`), puts `bin\` on your PATH, starts the reader hidden at sign-in, adds it to the Start menu, and starts it now. A page icon appears in the tray (click it to open the reader; right-click to open a file or quit).
+It runs `npm install`, downloads Microsoft's WebView2 SDK (three signed DLLs, into `%LOCALAPPDATA%\glass-reader`), puts `bin\` on your PATH, registers the browser helper (for your user only) and installs the VS Code / Cursor extension, starts the reader hidden at sign-in, adds it to the Start menu, and starts it now. A page icon appears in the tray (click it to open the reader; right-click to open a file or quit).
 
 | How | What happens |
 | --- | --- |
-| **Ctrl+Alt+C** | Opens the Claude Code session in the window you're looking at: the whole conversation, scrolled to the latest answer. In Windows Terminal it reads the **active tab** (every tab runs under one process, but the window's title is the active tab's, and Claude Code names its tab after the session). In VS Code it finds the session running in its terminal (with several, the picker opens). Where it can't tell, the session picker opens. |
+| **Ctrl+Alt+C** | Reads what you're looking at. In **Chrome, Edge or Brave**, the page, as on Linux (load `extension\browser` once per browser: `chrome://extensions` → Developer mode → Load unpacked). In **VS Code or Cursor**, the open file or selection, unsaved edits included (open windows need **Developer: Reload Window** after setup). Otherwise the Claude Code session in that window: the whole conversation, scrolled to the latest answer. In Windows Terminal it reads the **active tab** (every tab runs under one process, but the window's title is the active tab's, and Claude Code names its tab after the session). In VS Code with no file open it finds the session running in its terminal. Where it can't tell, the session picker opens. |
 | **Ctrl+Alt+R** | Shows / hides the reader. **Esc** hides it too. |
 | **`claude-read`** | From PowerShell. Inside Claude Code, `! claude-read` opens that session (Claude sees the command and may reply to it, so prefer the shortcut). `glass-reader --toggle`, `glass-reader file.pdf`, `glass-reader --quit` drive the reader from a terminal. |
 
@@ -234,14 +234,14 @@ Not automatic by default: nothing pops up when Claude finishes. To have long ans
 
 Under the hood, `windows/reader.js` does what `main.js` does in the Electron app, and `windows/host.cs` is the window: a borderless full-screen WebView2, the shortcuts (`RegisterHotKey`) and the tray icon, compiled at start by Windows PowerShell. The page is served from `127.0.0.1` on a random port behind a random secret path, and commands arrive on a named pipe only your user can open. Nothing leaves your machine. `GR_DEBUG=1` logs to `~\.cache\glass-reader\debug.log` and turns on DevTools (F12).
 
-Not on Windows yet: Ctrl+Alt+C for browsers and editors (it reads Claude Code sessions only), the see-through overlay (the window is opaque; the glass themes still draw your wallpaper behind the page), and relative images in a file dragged onto the reader (open it with the folder button instead).
+**Ctrl + / − / 0** size the whole interface, remembered between starts. Files dragged onto the reader keep their folder, so relative images load. The see-through backgrounds show the screen as it was when the reader opened, blurred (a picture kept on your PC until the reader quits), where the Linux app shows it live.
 
 ## Formats
 
 | Format | Text | Images and diagrams |
 | --- | --- | --- |
 | PDF | Rebuilds lines from positioned text, removes running headers/footers and page numbers, rejoins hyphenated words, infers paragraphs, headings and bullets. Tables (rows of short cells on shared baselines) are rebuilt as real tables. | Pages that draw images or vector graphics are rendered; text is masked out and the remaining "ink" is grouped into figures, cropped, and placed back in reading order. Labels inside a figure stay in the picture instead of leaking into the text. A table's ruled lines are not mistaken for a figure. Line art gets a transparent background and is re-inked for dark themes. Scanned pages come through as images (no OCR yet). |
-| Markdown | Full GFM: headings, lists, task lists, quotes, code, tables. Formulas: `$$…$$`, `\[…\]`, `\(…\)`, and `$…$` when it is clearly maths (prices like $5 stay text), drawn with KaTeX. | Images (web links, and local files next to the document in the desktop app), inline `<svg>`, and ```` ```mermaid ```` blocks drawn in the reader's colours. |
+| Markdown | Full GFM: headings, lists, task lists, quotes, code, tables. Formulas: `$$…$$`, `\[…\]`, `\(…\)`, and `$…$` when it is clearly maths (prices like $5 stay text), drawn with KaTeX. | Images (web links, and local files next to the document in the desktop apps), inline `<svg>`, and ```` ```mermaid ```` blocks drawn in the reader's colours. |
 | EPUB | Chapters in spine order with chapter breaks. | Embedded images, SVG covers, inline SVG. |
 | DOCX | Headings, lists, tables. | Embedded PNG/JPEG/GIF images. Word drawings, SmartArt and EMF/WMF images are skipped. |
 | HTML | Uses `<article>` / `<main>` if present. Formulas from KaTeX, MathJax, Wikipedia and MathML are redrawn in the reader's type. | Images and inline SVG, Mermaid `<pre class="mermaid">`. |
@@ -307,6 +307,7 @@ preload.js         the small API the page is allowed to use
 renderer/
   parsers.js       every format → one block model (h1–h6, p, li, quote, code, table, img, diagram, math)
   app.js           layouts, auto-play, settings, input
+  formats-bundled.js  the PDF, Word and EPUB libraries, carried inside the browser extension
   notes.js         the notes panel: kept passages and your own notes (drag, resize, collapse)
   styles.css       glass, typography, layouts
 bin/
@@ -316,6 +317,7 @@ bin/
   browser-host.js       browser helper (native messaging): focus + current tab for read-focused.js
   kitty_focus_watcher.py  kitty watcher: records which kitty window has focus
   claude-read           command-line entry point
+  (Windows setup of the helpers above: scripts/windows-extensions.js)
   claude-read.cmd, glass-reader.cmd   the same on Windows
   shared-store.js       settings and notes as files in Documents/Glass Reader (desktop apps), with backups
 windows/           the Windows app (no Electron; see "Windows: Claude Code in PowerShell")

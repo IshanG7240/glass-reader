@@ -17,7 +17,10 @@ const path = require('node:path');
 const DIR = path.join(os.homedir(), '.cache', 'glass-reader', 'focus');
 const ID = `vscode-${process.pid}`;
 const REC = path.join(DIR, ID + '.json');
-const SOCK = path.join(DIR, ID + '.sock');
+// A Unix socket; on Windows a named pipe (only your user can write to it).
+const SOCK = process.platform === 'win32'
+  ? `\\\\.\\pipe\\glass-reader-${os.userInfo().username}-${ID}`
+  : path.join(DIR, ID + '.sock');
 const READER_FILES = /\.(pdf|epub|docx|md|markdown|html?|txt)$/i;
 
 let server = null;

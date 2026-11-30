@@ -11,9 +11,11 @@
 // and the browser are asked for their content over a private Unix socket. Nothing
 // focused that we know → the Claude session picker.
 //
-// Usage:  read-focused.js [--print] [--from kitty|vscode|browser]
+// Usage:  read-focused.js [--print] [--from kitty|vscode|browser] [--name Edge]
 //   --print   write the document and print its path instead of opening it
-//   --from    ask that app even if it doesn't have focus (for testing)
+//   --from    ask that kind of app, the focused one first (Windows: the reader knows which
+//             window has focus and says so; also for testing)
+//   --name    what to call it in messages (Windows, where the helper can't tell)
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -71,6 +73,8 @@ function absolutizeMarkdown(md, base) {
   const fix = (u) => {
     if (/^([a-z][a-z0-9+.-]*:|#|\/\/)/i.test(u)) return u;
     if (base.startsWith('/')) return path.resolve(base, u);
+    // Windows folders (C:\docs): /C:/docs/fig.png, which the reader resolves back to the file.
+    if (/^[a-z]:[\\/]/i.test(base)) return '/' + encodeURI(path.win32.resolve(base, u).replace(/\\/g, '/'));
     try { return new URL(u, base.endsWith('/') ? base : base + '/').href; } catch { return u; }
   };
   return md
@@ -236,7 +240,9 @@ async function main(args) {
   const print = has('--print');
 
   const all = records();
-  const { rec, how } = from ? { rec: all.filter((r) => r.app === from).sort(byNewest)[0], how: 'from' } : await choose(all);
+  const mine = all.filter((r) => r.app === from).sort(byNewest);
+  const { rec, how } = from ? { rec: (await choose(mine)).rec || mine[0], how: 'from' } : await choose(all);
+  if (rec && argVal('--name')) rec.name = argVal('--name');
   if (!print) logLine(['PICK', rec ? `${rec.name || rec.app} (${how})` : 'nothing focused → picker']);
 
   if (!rec) return print ? console.log('Nothing focused that Glass Reader knows; would open the picker.') : claude.main(['--pick']);
