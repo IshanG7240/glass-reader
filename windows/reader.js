@@ -166,7 +166,11 @@ function readFocused(snap) {
   try {
     const table = snap ? claude.winTable(snap) : null;
     const [kind, name] = (table && APPS[(table.name.get(table.fg) || '').toLowerCase()]) || [];
-    if (kind && focus.records().some((r) => r.app === kind)) {
+    const can = (r) => r.app === kind && (kind !== 'browser' || [name, 'the browser'].includes(r.name) || name === 'Vivaldi');
+    if (kind === 'browser' && !focus.records().some(can)) {
+      return cmd({ c: 'balloon', title: `Glass Reader isn’t connected in ${name}`, text: 'Right-click its toolbar button, Options, then Connect. No button? Load the extension first (README).' });
+    }
+    if (kind && focus.records().some(can)) {
       debug('read-focused', name);
       // Its own process: reading a page takes a moment, and it talks back over the pipe.
       const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'read-focused.js'), '--from', kind, '--name', name], { stdio: 'ignore', windowsHide: true });

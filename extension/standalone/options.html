@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Glass Reader</title>
+<style>
+  :root { color-scheme: light dark; --ink: #1b1c20; --soft: #5d6270; --line: #d9dbe2; --bg: #fafafb; --accent: #6d4fe0; --ok: #1d8a4e; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #ececf0; --soft: #9aa1b2; --line: #33363f; --bg: #17181c; --accent: #a78bfa; --ok: #5fd08f; --bad: #ff8a80; } }
+  body { margin: 0 auto; padding: 48px 24px; max-width: 480px; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+  h1 { display: flex; gap: 10px; align-items: center; margin: 0 0 20px; font-size: 20px; }
+  h2 { margin: 24px 0 4px; font-size: 14px; }
+  p { margin: 0 0 10px; color: var(--soft); }
+  kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); font: 12px system-ui, sans-serif; white-space: nowrap; }
+  button { padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
+  button.main { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+  #status { margin: 10px 0 0; }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--bad); }
+  section + section { border-top: 1px solid var(--line); }
+</style>
+<h1><img src="icons/32.png" width="28" height="28" alt="">Glass Reader</h1>
+<section>
+  <h2>Read a page</h2>
+  <p>Click the toolbar button, or press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>R</kbd>. It sees a page only when you do.</p>
+</section>
+<section>
+  <h2>Desktop app</h2>
+  <p>With the Windows or Linux app installed, <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>C</kbd> can open the page you’re on in it. Your browser will ask to allow reading sites and talking to the app. Pages are read only when you press the keys, and go nowhere else.</p>
+  <button id="connect" class="main" hidden>Connect</button>
+  <button id="disconnect" hidden>Disconnect</button>
+  <p id="status" role="status"></p>
+</section>
+<script src="options.js"></script>
+</html>

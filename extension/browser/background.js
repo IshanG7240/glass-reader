@@ -1,70 +1,8 @@
-// Glass Reader browser extension (Brave, Chrome, other Chromium browsers).
-//
-// Keeps a native-messaging connection to bin/browser-host.js open. Over it:
-//   * tells the host when the browser window gains or loses focus
-//   * answers "capture" with the current tab's readable content
-// The global Ctrl+Alt+C shortcut (bin/read-focused.js) asks the host, the host asks
-// us. Nothing is sent anywhere else.
+// How Glass Reader reads a page in a browser tab. Part of the browser extension
+// (scripts/build-extension.js puts it after extension/standalone/background.js); the
+// iPad userscript and the Android app take extract() from here.
 
-const HOST = 'com.glassreader.host';
-let port = null;
-
-function connect() {
-  if (port) return;
-  try { port = chrome.runtime.connectNative(HOST); } catch { port = null; return; }
-  port.onMessage.addListener(onMessage);
-  port.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError; // host not installed yet, or it exited
-    port = null;
-    setTimeout(connect, 10000);
-  });
-  reportFocus();
-}
-
-async function reportFocus() {
-  let focused = false;
-  try { focused = !!(await chrome.windows.getLastFocused()).focused; } catch { /* no windows */ }
-  port?.postMessage({ type: 'focus', focused });
-}
-
-chrome.windows.onFocusChanged.addListener((id) => {
-  connect();
-  port?.postMessage({ type: 'focus', focused: id !== chrome.windows.WINDOW_ID_NONE });
-});
-chrome.runtime.onStartup.addListener(connect);
-chrome.runtime.onInstalled.addListener(connect);
-connect();
-
-async function onMessage(msg) {
-  if (msg?.type === 'focus?') {
-    let focused = false;
-    try { focused = !!(await chrome.windows.getLastFocused({ windowTypes: ['normal'] })).focused; } catch { /* no windows */ }
-    return port?.postMessage({ type: 'focusState', id: msg.id, focused });
-  }
-  if (msg?.type !== 'capture') return;
-  port?.postMessage({ type: 'ack', id: msg.id });
-  const t0 = Date.now(), debug = {};
-  let page;
-  try { page = await capture(debug); } catch (e) { page = { error: String(e?.message || e) }; }
-  page.debug = { v: chrome.runtime.getManifest().version, ...debug, ...(page.dbg || {}), ms: Date.now() - t0, chars: page.text ?? (page.content || page.diff || '').length };
-  delete page.dbg;
-  port?.postMessage({ type: 'page', id: msg.id, page });
-}
-
-async function capture(debug = {}) {
-  // The last focused *normal* window: a popup, DevTools or installed-app window can
-  // count as "last focused" too, and its tab would be some older page.
-  let tab = null;
-  try {
-    const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-    [tab] = await chrome.tabs.query({ active: true, windowId: win.id });
-  } catch { /* no normal window */ }
-  if (!tab) [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  return captureTab(tab, debug);
-}
-
-// Reads one tab. From here to the end of the file is shared with the standalone
-// extension (scripts/build-extension.js), which has no native host.
+// Reads one tab.
 async function captureTab(tab, debug = {}) {
   if (!tab?.id || !/^https?:/.test(tab.url || '')) return { error: 'This tab has no page to read.' };
   debug.host = new URL(tab.url).hostname;
@@ -164,8 +102,8 @@ async function fromFrames(tabId, debug = {}) {
   return results.filter((p) => p && p.kind === 'html' && p.text > 0).sort((a, b) => b.text - a.text)[0] || null;
 }
 
-// The standalone extension asks for fewer permissions (no webNavigation): every frame
-// it may read, in one go, given 4 seconds.
+// Not connected to the desktop app (so no webNavigation permission): every frame it may
+// read, in one go, given 4 seconds.
 async function fromAllFrames(tabId, debug = {}) {
   const target = { tabId, allFrames: true };
   const rs = await within(4000, (async () => {

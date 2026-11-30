@@ -1,13 +1,14 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  Sets Glass Reader up on Windows for reading Claude Code sessions.
+  Sets Glass Reader up on Windows.
 
 .DESCRIPTION
   The Windows version runs on parts Windows already trusts (Node, Windows PowerShell and
   Microsoft's WebView2), so it works with Smart App Control on, where Electron is blocked.
 
   - installs the npm dependencies
+  - builds the browser extension (dist\glass-reader-extension)
   - downloads Microsoft's WebView2 SDK (three signed DLLs) into %LOCALAPPDATA%\glass-reader
   - puts bin\ on your user PATH, for the claude-read and glass-reader commands
   - connects Ctrl+Alt+C to your browsers and editors: registers the browser helper and
@@ -15,8 +16,10 @@
   - starts the reader at sign-in, hidden in the background, and adds it to the Start menu
   - starts it now
 
-  The reader registers its own shortcuts: Ctrl+Alt+C opens the Claude Code session in the
-  window you're looking at (the active Windows Terminal tab), Ctrl+Alt+R shows / hides it.
+  The reader registers its own shortcuts: Ctrl+Alt+C reads what you're looking at (a web
+  page, an editor's file, a Claude Code session), Ctrl+Alt+R shows / hides it.
+
+  -Update first gets the newest version (git pull, npm install), then sets that up.
 
   -Hook also adds Claude Code's Stop hook (~\.claude\settings.json, backed up first): every
   answer of 250+ words is then queued in the reader with a notification. Off by default.
@@ -26,6 +29,8 @@
 .EXAMPLE
   scripts\install-windows.ps1 -ToggleKey 'Control+Shift+F9' -ReadKey 'Control+Shift+F10'
 .EXAMPLE
+  scripts\install-windows.ps1 -Update
+.EXAMPLE
   scripts\install-windows.ps1 -Uninstall
 #>
 param(
@@ -33,6 +38,7 @@ param(
   [string]$ToggleKey = 'Control+Alt+R',
   [string]$ReadKey = 'Control+Alt+C',
   [switch]$Hook,
+  [switch]$Update,
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -118,6 +124,21 @@ if ($Uninstall) {
   return
 }
 
+if ($Update) {
+  Push-Location $AppDir
+  try {
+    git pull --ff-only | Out-Host
+    if ($LASTEXITCODE) { throw 'git pull failed; nothing was changed.' }
+    npm install --no-audit --no-fund | Out-Host
+    if ($LASTEXITCODE) { throw 'npm install failed' }
+  } finally { Pop-Location }
+  # The new version's own setup, with the same choices.
+  $null = $PSBoundParameters.Remove('Update')
+  & $PSCommandPath @PSBoundParameters
+  Write-Host 'Then click the reload arrow on Glass Reader on the extensions page of each browser you use.'
+  return
+}
+
 # ---------- install ----------
 Write-Host "Setting up Glass Reader in $AppDir"
 
@@ -181,4 +202,4 @@ Write-Host '  ! claude-read    from inside Claude Code (sessions started from no
 if ($Hook) { Write-Host '  Answers of 250+ words are queued automatically, with a notification.' }
 Write-Host ''
 Write-Host "For web pages, once per browser: chrome://extensions (edge://, brave://) > Developer mode >"
-Write-Host "Load unpacked > $(Join-Path $AppDir 'extension\browser')"
+Write-Host "Load unpacked > $(Join-Path $AppDir 'dist\glass-reader-extension'), then Connect on the page that opens."

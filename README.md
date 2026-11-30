@@ -74,13 +74,15 @@ Glass Reader reads a page only when you ask it to (the button, the tab or the ho
 
 ## Browser extension (Chrome, Edge, Brave)
 
-A version that needs nothing else installed: no desktop app, no shortcuts to set up. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** reads the page again (a chat that has grown). It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
+Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** reads the page again (a chat that has grown). It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
 
 **Install:** download [glass-reader-extension.zip](https://github.com/IshanG7240/glass-reader/releases/latest/download/glass-reader-extension.zip) and unzip it. Open `chrome://extensions` (`edge://extensions` in Edge), turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. The button may hide under the puzzle-piece menu; the pin puts it on the toolbar.
 
-**Permissions:** it asks only for `activeTab` and `scripting`, so the install prompt shows no "read all your data" warning: it sees a page only when you click its button there.
+**Permissions:** it asks only for `activeTab`, `scripting` and `storage`, so the install prompt shows no "read all your data" warning: it sees a page only when you click its button there.
 
-**Under the hood:** it is the same reader as the iPad userscript (`ios/overlay.js`, built with `extension: true`, which also carries the PDF, Word, EPUB and diagram libraries) and reads pages with the same code as the desktop companion (`extension/browser/background.js`, from `captureTab()` on). Not on Firefox yet.
+**With the desktop app** (Windows, Linux): on the page that opens after installing (later: right-click the button → **Options**), click **Connect**. The browser then asks to allow reading sites and talking to the app, and **Ctrl+Alt+C** opens the page you're on in the app. **Disconnect** takes the permissions back.
+
+**Under the hood:** it is the same reader as the iPad userscript (`ios/overlay.js`, built with `extension: true`, which also carries the PDF, Word, EPUB and diagram libraries) with the page reading in `extension/browser/background.js`. Not on Firefox yet.
 
 ## iPad and iPhone: ChatGPT, Claude and Gemini conversations
 
@@ -182,7 +184,7 @@ scripts/install-kitty.sh          # kitty focus watcher (edits kitty.conf with a
 scripts/install-extensions.sh     # VS Code / Cursor extension and the browser helper (--uninstall to remove)
 ```
 
-Then, once in each browser (brave://extensions or chrome://extensions): turn on **Developer mode**, **Load unpacked**, choose `extension/browser`. Browsers don't let a script install extensions. Already-open VS Code / Cursor windows pick their extension up after **Developer: Reload Window**, and existing kitty windows after a restart.
+Then, once in each browser (brave://extensions or chrome://extensions): turn on **Developer mode**, **Load unpacked**, choose `dist/glass-reader-extension` (the setup builds it), and click **Connect** on the page that opens. Browsers don't let a script install extensions. Already-open VS Code / Cursor windows pick their extension up after **Developer: Reload Window**, and existing kitty windows after a restart.
 
 ### Claude Code answers
 
@@ -219,6 +221,7 @@ git clone https://github.com/IshanG7240/glass-reader
 cd glass-reader
 scripts\install-windows.ps1                 # Ctrl+Alt+C / Ctrl+Alt+R
 scripts\install-windows.ps1 -ReadKey 'Control+Shift+F10' -ToggleKey 'Control+Shift+F9'   # or choose your own
+scripts\install-windows.ps1 -Update      # get the newest version and set it up again
 scripts\install-windows.ps1 -Uninstall
 ```
 
@@ -226,7 +229,7 @@ It runs `npm install`, downloads Microsoft's WebView2 SDK (three signed DLLs, in
 
 | How | What happens |
 | --- | --- |
-| **Ctrl+Alt+C** | Reads what you're looking at. In **Chrome, Edge or Brave**, the page, as on Linux (load `extension\browser` once per browser: `chrome://extensions` → Developer mode → Load unpacked). In **VS Code or Cursor**, the open file or selection, unsaved edits included (open windows need **Developer: Reload Window** after setup). Otherwise the Claude Code session in that window: the whole conversation, scrolled to the latest answer. In Windows Terminal it reads the **active tab** (every tab runs under one process, but the window's title is the active tab's, and Claude Code names its tab after the session). In VS Code with no file open it finds the session running in its terminal. Where it can't tell, the session picker opens. |
+| **Ctrl+Alt+C** | Reads what you're looking at. In **Chrome, Edge or Brave**, the page, as on Linux (once per browser: `chrome://extensions` → Developer mode → Load unpacked → `dist\glass-reader-extension`, then **Connect** on the page that opens). In **VS Code or Cursor**, the open file or selection, unsaved edits included (open windows need **Developer: Reload Window** after setup). Otherwise the Claude Code session in that window: the whole conversation, scrolled to the latest answer. In Windows Terminal it reads the **active tab** (every tab runs under one process, but the window's title is the active tab's, and Claude Code names its tab after the session). In VS Code with no file open it finds the session running in its terminal. Where it can't tell, the session picker opens. |
 | **Ctrl+Alt+R** | Shows / hides the reader. **Esc** hides it too. |
 | **`claude-read`** | From PowerShell. Inside Claude Code, `! claude-read` opens that session (Claude sees the command and may reply to it, so prefer the shortcut). `glass-reader --toggle`, `glass-reader file.pdf`, `glass-reader --quit` drive the reader from a terminal. |
 
@@ -331,7 +334,7 @@ extension/
   vscode/         VS Code / Cursor extension
 ios/
   overlay.js      the in-page reader: the iPad userscript (tab, overlay frame, capture → reader),
-                  and, built with extension: true, the standalone extension's reader.js
+                  and, built with extension: true, the browser extension's reader.js
   overlay.css     reader styles for touch screens and for sitting on top of a chat page
   test/           npm run test:ios: offline end-to-end check with screenshots
 android/           the Android app (Gradle; minSdk 28)
@@ -346,7 +349,7 @@ android/           the Android app (Gradle; minSdk 28)
   web/              shim.js (stands in for preload.js) and android.css (phone controls)
 scripts/
   build-userscript.js       bundles renderer/ + fonts + extract() into dist/glass-reader.user.js
-  build-extension.js        the standalone extension: dist/glass-reader-extension/ and .zip
+  build-extension.js        the browser extension: dist/glass-reader-extension/ and .zip
   make-icons.js             draws its toolbar icons (npx electron scripts/make-icons.js)
   build-android.js          builds the Android app into dist/glass-reader.apk (--install: onto the phone)
   serve-userscript.js       hands that file to a phone or tablet on the same Wi-Fi
