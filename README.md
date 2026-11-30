@@ -221,6 +221,7 @@ git clone https://github.com/IshanG7240/glass-reader
 cd glass-reader
 scripts\install-windows.ps1                 # Ctrl+Alt+C / Ctrl+Alt+R
 scripts\install-windows.ps1 -ReadKey 'Control+Shift+F10' -ToggleKey 'Control+Shift+F9'   # or choose your own
+scripts\install-windows.ps1 -Update      # get the newest version and set it up again
 scripts\install-windows.ps1 -Uninstall
 ```
 
@@ -333,7 +334,7 @@ extension/
   vscode/         VS Code / Cursor extension
 ios/
   overlay.js      the in-page reader: the iPad userscript (tab, overlay frame, capture → reader),
-                  and, built with extension: true, the standalone extension's reader.js
+                  and, built with extension: true, the browser extension's reader.js
   overlay.css     reader styles for touch screens and for sitting on top of a chat page
   test/           npm run test:ios: offline end-to-end check with screenshots
 android/           the Android app (Gradle; minSdk 28)
@@ -348,7 +349,7 @@ android/           the Android app (Gradle; minSdk 28)
   web/              shim.js (stands in for preload.js) and android.css (phone controls)
 scripts/
   build-userscript.js       bundles renderer/ + fonts + extract() into dist/glass-reader.user.js
-  build-extension.js        the standalone extension: dist/glass-reader-extension/ and .zip
+  build-extension.js        the browser extension: dist/glass-reader-extension/ and .zip
   make-icons.js             draws its toolbar icons (npx electron scripts/make-icons.js)
   build-android.js          builds the Android app into dist/glass-reader.apk (--install: onto the phone)
   serve-userscript.js       hands that file to a phone or tablet on the same Wi-Fi
