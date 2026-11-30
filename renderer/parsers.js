@@ -436,9 +436,10 @@ function parseMarkdown(text, opts) {
 // ---------- DOCX ----------
 
 async function parseDOCX(bytes) {
-  await loadScript('../node_modules/mammoth/mammoth.browser.min.js');
-  const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const r = await window.mammoth.convertToHtml({ arrayBuffer: ab });
+  if (!window.mammoth) await loadScript('../node_modules/mammoth/mammoth.browser.min.js');
+  // A copy made here: in the browser extension the file's bytes come from the reader's
+  // frame, and the libraries don't recognise another frame's ArrayBuffer.
+  const r = await window.mammoth.convertToHtml({ arrayBuffer: new Uint8Array(bytes).buffer });
   const d = new DOMParser().parseFromString(r.value, 'text/html');
   return { title: '', blocks: htmlToBlocks(d.body) };
 }
@@ -446,8 +447,8 @@ async function parseDOCX(bytes) {
 // ---------- EPUB ----------
 
 async function parseEPUB(bytes, onProgress) {
-  await loadScript('../node_modules/jszip/dist/jszip.min.js');
-  const zip = await window.JSZip.loadAsync(bytes);
+  if (!window.JSZip) await loadScript('../node_modules/jszip/dist/jszip.min.js');
+  const zip = await window.JSZip.loadAsync(new Uint8Array(bytes));
   const read = (p) => zip.file(p)?.async('string');
   const xml = (s) => new DOMParser().parseFromString(s, 'application/xml');
   const resolve = (dir, href) => decodeURIComponent(new URL(href.split('#')[0], 'http://x/' + dir).pathname.slice(1));

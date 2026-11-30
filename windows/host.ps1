@@ -27,6 +27,7 @@ $body = [regex]::Replace($src, '(?m)^using [\w.]+;\s*$', '')
 Add-Type -TypeDefinition (($usings -join "`n") + "`n" + $body) -ReferencedAssemblies @(
   'System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions', $core, $forms)
 
+[GlassReaderHost]::UseSharpDisplayScaling()
 [System.Windows.Forms.Application]::EnableVisualStyles()
 New-Item -ItemType Directory -Force $DataDir | Out-Null
 $bridge = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'bridge.js')

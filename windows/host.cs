@@ -6,7 +6,8 @@
 //   in:  {"c":"show"} {"c":"hide"} {"c":"post","json":"..."} {"c":"balloon","title","text"}
 //        {"c":"hotkeys","toggle":"Control+Alt+R","read":"Control+Alt+C"} {"c":"dialog","id":1}
 //        {"c":"capture","path":"x.png"} {"c":"quit"}
-//   out: {"t":"ready"} {"t":"msg","data":{...from the page...}} {"t":"state","visible":true}
+//   out: {"t":"ready"} {"t":"msg","data":{...from the page...},"files":["dropped file paths"]} {"t":"state","visible":true}
+//        {"t":"backdrop","path":"screen.jpg"} {"t":"zoom","percent":110}
 //        {"t":"hotkey","name":"toggle"|"read","visible","focused","snap":{...procs.cs...}}
 //        {"t":"tray","item":"show"|"open"|"quit"} {"t":"dialog","id":1,"path":"..."}
 //        {"t":"hotkeys","failed":["..."]} {"t":"error","message":"..."}
@@ -16,7 +17,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -123,7 +126,26 @@ public class GlassReaderHost : Form {
       core.Settings.IsGeneralAutofillEnabled = false;
       await core.AddScriptToExecuteOnDocumentCreatedAsync(bridge);
       core.WebMessageReceived += delegate(object s, CoreWebView2WebMessageReceivedEventArgs e) {
-        Emit("{\"t\":\"msg\",\"data\":" + e.WebMessageAsJson + "}");
+        var files = new List<string>();
+        try {
+          if (e.AdditionalObjects != null) {
+            foreach (var o in e.AdditionalObjects) {
+              var f = o as CoreWebView2File;
+              if (f != null) files.Add(f.Path);
+            }
+          }
+        } catch { }
+        Emit("{\"t\":\"msg\",\"data\":" + e.WebMessageAsJson + ",\"files\":" + json.Serialize(files) + "}");
+      };
+      // Ctrl + / - / 0 zoom the whole interface, remembered between starts.
+      var zoomFile = Path.Combine(dataDir, "zoom.txt");
+      try {
+        double saved;
+        if (File.Exists(zoomFile) && double.TryParse(File.ReadAllText(zoomFile), NumberStyles.Float, CultureInfo.InvariantCulture, out saved) && saved >= 0.5 && saved <= 2) web.ZoomFactor = saved;
+      } catch { }
+      web.ZoomFactorChanged += delegate {
+        try { File.WriteAllText(zoomFile, web.ZoomFactor.ToString(CultureInfo.InvariantCulture)); } catch { }
+        Emit("{\"t\":\"zoom\",\"percent\":" + (int)Math.Round(web.ZoomFactor * 100) + "}");
       };
       // Links open in the browser; the reader never navigates away from itself.
       core.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs e) {
@@ -199,8 +221,32 @@ public class GlassReaderHost : Form {
 
   // ---------- window ----------
 
+  // Without this Windows draws the window at 100% and stretches it on a scaled screen: blurry
+  // text, and screen sizes that aren't the real ones. Call before any window exists.
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  public static void UseSharpDisplayScaling() {
+    try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { } // per monitor
+    SetProcessDPIAware(); // older Windows 10
+  }
+
+  // The see-through backgrounds show what was on the screen, blurred: a picture taken just
+  // before the reader covers it. It stays on this PC and is removed when the reader quits.
+  void CaptureBackdrop(Rectangle area) {
+    try {
+      var file = Path.Combine(dataDir, "backdrop.jpg");
+      using (var shot = new Bitmap(area.Width, area.Height)) {
+        using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+        shot.Save(file, ImageFormat.Jpeg);
+      }
+      Emit("{\"t\":\"backdrop\",\"path\":" + json.Serialize(file) + "}");
+    } catch { } // a locked screen, say: the desktop's picture stays
+  }
+
   void ShowReader() {
-    Bounds = Screen.FromPoint(Cursor.Position).Bounds;
+    var area = Screen.FromPoint(Cursor.Position).Bounds;
+    if (!Visible) CaptureBackdrop(area);
+    Bounds = area;
     // Briefly topmost so it comes forward even when a terminal command asked for it;
     // Windows otherwise only flashes a background app in the taskbar.
     TopMost = true;
@@ -228,6 +274,7 @@ public class GlassReaderHost : Form {
     quitting = true;
     UnregisterHotKey(Handle, HK_TOGGLE);
     UnregisterHotKey(Handle, HK_READ);
+    try { File.Delete(Path.Combine(dataDir, "backdrop.jpg")); } catch { }
     tray.Visible = false;
     tray.Dispose();
     Close();

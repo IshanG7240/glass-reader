@@ -586,8 +586,10 @@ function notify(title, words) {
 // Errors reach a terminal when there is one, and a notification when run from a shortcut.
 function fail(msg) {
   console.error(msg);
-  if (!process.stderr.isTTY && !IS_WIN) detached('notify-send', ['-a', 'Glass Reader', '-i', 'dialog-warning', 'Glass Reader', msg]);
   process.exitCode = 1;
+  if (process.stderr.isTTY) return;
+  if (IS_WIN) viaSocket([`--error=${msg}`]); // the running reader shows it as a tray notification
+  else detached('notify-send', ['-a', 'Glass Reader', '-i', 'dialog-warning', 'Glass Reader', msg]);
 }
 
 // ---------- main ----------

@@ -63,8 +63,7 @@ export const KEYMAP = [
   {
     group: 'From anywhere',
     rows: [
-      { show: ['Ctrl', 'Alt', 'C'], label: 'Read what you’re looking at', on: ['linux'] },
-      { show: ['Ctrl', 'Alt', 'C'], label: 'Read the Claude Code session in front of you', on: ['windows'] },
+      { show: ['Ctrl', 'Alt', 'C'], label: 'Read what you’re looking at', on: ['linux', 'windows'] },
       { show: ['Ctrl', 'Alt', 'R'], label: 'Show / hide the reader', on: ['linux', 'windows'] },
       { show: ['Ctrl', '⌥', 'C'], label: 'Read this conversation', on: ['userscript'] },
       { show: ['Alt', '⇧', 'R'], label: 'Read this page / put the reader away', on: ['extension'] },

@@ -20,7 +20,10 @@ fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
 try { fs.chmodSync(DIR, 0o700); } catch { /* ignore */ }
 const ID = `browser-${process.pid}`;
 const REC = path.join(DIR, ID + '.json');
-const SOCK = path.join(DIR, ID + '.sock');
+// A Unix socket; on Windows a named pipe (only your user can write to it).
+const SOCK = process.platform === 'win32'
+  ? `\\\\.\\pipe\\glass-reader-${os.userInfo().username}-${ID}`
+  : path.join(DIR, ID + '.sock');
 
 // The browser that started us, for messages ("from Brave").
 const name = (() => {

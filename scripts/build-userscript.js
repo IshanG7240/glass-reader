@@ -40,9 +40,13 @@ const STUBS = {
   },
 };
 
-async function bundleReader() {
+// The userscript leaves PDFs and diagrams out (it is one file, downloaded to a tablet);
+// the browser extension carries them (renderer/formats-bundled.js).
+async function bundleReader({ extension = false } = {}) {
   const res = await esbuild.build({
-    entryPoints: [R('renderer', 'app.js')],
+    ...(extension
+      ? { stdin: { contents: "import './formats-bundled.js';\nimport './app.js';\n", resolveDir: R('renderer'), sourcefile: 'extension-entry.js' } }
+      : { entryPoints: [R('renderer', 'app.js')] }),
     bundle: true,
     write: false,
     format: 'iife',
@@ -52,13 +56,16 @@ async function bundleReader() {
     minify: true,
     logLevel: 'error',
     define: {
+      // Libraries find the global object through `global` or `self`. `self` means the
+      // frame here, so without this they fall back to eval, which an extension forbids.
+      ...(extension ? { global: 'globalThis' } : {}),
       ...Object.fromEntries(FRAME_GLOBALS.map((g) => [g, g === 'window' || g === 'self' ? 'GRW' : `GRW.${g}`])),
       'import.meta.url': '"https://glass-reader.invalid/renderer/app.js"',
     },
     plugins: [{
       name: 'stubs',
       setup(b) {
-        for (const [name, s] of Object.entries(STUBS)) {
+        for (const [name, s] of Object.entries(extension ? {} : STUBS)) {
           b.onResolve({ filter: s.filter }, () => ({ path: name, namespace: 'stub' }));
         }
         b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: STUBS[a.path].contents, loader: 'js' }));
@@ -128,7 +135,7 @@ function diffSource() {
 
 // ios/overlay.js with the reader, its styles and fonts, and the capture code filled in.
 async function overlay({ extension }) {
-  const [bundle, { css, fonts }] = [await bundleReader(), stylesAndFonts()];
+  const [bundle, { css, fonts }] = [await bundleReader({ extension }), stylesAndFonts()];
   const tpl = fs.readFileSync(R('ios', 'overlay.js'), 'utf8');
   const fill = {
     __GR_BODY__: JSON.stringify(bodyHTML()), __GR_CSS__: JSON.stringify(css), __GR_FONTS__: JSON.stringify(fonts),

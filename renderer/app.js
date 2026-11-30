@@ -1253,7 +1253,7 @@ addEventListener('drop', async (e) => {
   $('#dropzone').hidden = true;
   const file = e.dataTransfer.files[0];
   if (!file) return;
-  openFile({ name: file.name, data: new Uint8Array(await file.arrayBuffer()), path: api?.pathForFile(file) || null });
+  openFile({ name: file.name, data: new Uint8Array(await file.arrayBuffer()), path: (await api?.pathForFile(file)) || null });
 });
 
 $('#file').addEventListener('change', async (e) => {
@@ -1323,12 +1323,14 @@ if (api) {
     else notes.reload();
   });
   api.onInbox(() => { st.inbox = true; toast('Claude finished a new answer · press N to read it'); });
-  api.wallpaper().then((url) => {
+  const showWall = (url) => {
     if (!url) return;
     const img = $('#wall');
     img.onload = () => $('#bg').classList.add('has-wall');
     img.src = url;
-  });
+  };
+  api.wallpaper().then(showWall);
+  api.onWallpaper?.(showWall); // Windows: a new picture of the screen each time the reader comes up
   api.ready();
 }
 
