@@ -77,7 +77,7 @@ function mathml(n) {
     case 'mo': {
       const t = n.textContent.replace(INVISIBLE, '').trim(); // function application (sin⁡x) is invisible
       if (BIG_OP.test(t)) return t + ' ';
-      return /^[=<>≤≥≠≈≡→←↔⇒⇔∈∉⊂⊆∪∩+−×÷±∓·]$/.test(t) && n.getAttribute('form') !== 'prefix' ? ` ${t} ` : t;
+      return /^[=<>≤≥≠≈≡→←↔⇒⇔∈∉⊂⊆∪∩+−×÷±∓·]$/.test(t) && n.getAttribute('form') !== 'prefix' && n.previousElementSibling ? ` ${t} ` : t; // −x, ±i: no space
     }
     case 'mspace': return ' ';
     case 'msup': return spaced(k(0), sup(k(0).trim(), k(1)));
@@ -173,6 +173,56 @@ function cleanInline(el) {
   return box.innerHTML.trim();
 }
 
+// Inline Markdown of a unit: bold, italics, code and links kept; markers, buttons and
+// doubled formulas left out. Nothing is escaped, so it reads cleanly pasted anywhere.
+function inlineMd(n) {
+  if (n.nodeType === 3) return n.nodeValue.replace(INVISIBLE, '').replace(NBSP, ' ').replace(/\s+/g, ' ');
+  if (n.nodeType !== 1 && n.nodeType !== 11) return '';
+  if (n.nodeType === 1) {
+    if (n.matches('.katex-display, .katex')) return mathText(n);
+    if (n.matches(DROP)) return '';
+    if (n.tagName === 'BR') return '\n';
+    if (n.tagName === 'IMG') return n.alt || '';
+  }
+  const inner = [...n.childNodes].map(inlineMd).join('');
+  if (n.nodeType === 11 || !inner.trim()) return inner;
+  const wrap = (m) => {
+    const lead = inner.match(/^\s*/)[0], trail = inner.match(/\s*$/)[0];
+    return lead + m + inner.trim() + m + trail;
+  };
+  switch (n.tagName) {
+    case 'B': case 'STRONG': return wrap('**');
+    case 'I': case 'EM': return wrap('*');
+    case 'CODE': return wrap('`');
+    case 'A': return /^https?:/.test(n.getAttribute('href') || '') ? `[${inner.trim()}](${n.getAttribute('href')})` : inner;
+    default: return BLOCK_TAG.test(n.tagName) ? '\n' + inner + '\n' : inner;
+  }
+}
+const mdLine = (s) => s.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{2,}/g, '\n').replace(/ {2,}/g, ' ').trim();
+
+function unitMd(u) {
+  switch (u.kind) {
+    case 'li': {
+      const mk = /^\d/.test(u.marker) ? u.marker.replace(/[^\d.)]/g, '') || '1.' : '-';
+      return '    '.repeat(u.depth) + mk + ' ' + mdLine(inlineMd(u.el)).replace(/\n/g, ' ');
+    }
+    case 'h': return '#'.repeat(u.level || 2) + ' ' + mdLine(inlineMd(u.el)).replace(/\n/g, ' ');
+    case 'code': {
+      const f = u.text.includes('```') ? '~~~' : '```';
+      return `${f}\n${u.text}\n${f}`;
+    }
+    case 'table': {
+      const rows = [...(u.el.querySelectorAll?.('tr') || [])].map((r) => [...r.children].map((c) => mdLine(inlineMd(c)).replace(/\n/g, ' ').replace(/\|/g, '\\|')));
+      if (!rows.length) return u.text;
+      const w = Math.max(...rows.map((r) => r.length));
+      const line = (r) => '| ' + [...r, ...Array(w - r.length).fill('')].join(' | ') + ' |';
+      return [line(rows[0]), '|' + ' --- |'.repeat(w), ...rows.slice(1).map(line)].join('\n');
+    }
+    case 'quote': return mdLine(inlineMd(u.el)).split('\n').map((l) => '> ' + l).join('\n');
+    default: return mdLine(inlineMd(u.el));
+  }
+}
+
 export function cleanSelection(range) {
   const frag = range.cloneContents();
   let units = [...frag.querySelectorAll(UNIT)].filter((el) => !el.parentElement?.closest(UNIT));
@@ -180,10 +230,12 @@ export function cleanSelection(range) {
     ? units.map((el) => describe(el, originalOf(el)))
     : [describe(frag, elOf(range.startContainer)?.closest(UNIT))];
   units = units.filter((u) => u.text.trim());
-  let text = '', html = '', list = null;
+  let text = '', html = '', md = '', list = null;
   units.forEach((u, i) => {
     const prev = units[i - 1];
-    if (i) text += prev.kind === 'li' && u.kind === 'li' ? '\n' : '\n\n';
+    const sep = i ? (prev.kind === 'li' && u.kind === 'li' ? '\n' : '\n\n') : '';
+    text += sep;
+    md += sep + unitMd(u);
     if (u.kind === 'li') text += '  '.repeat(u.depth) + u.marker + ' ' + u.text;
     else text += u.text;
     const ordered = /^\d/.test(u.marker);
@@ -198,22 +250,84 @@ export function cleanSelection(range) {
     else html += `<p>${cleanInline(u.el)}</p>`;
   });
   if (list) html += `</${list}>`;
-  return { text: text.trim(), html };
+  return { text: text.trim(), html, md: md.trim() };
 }
 
-// Clips kept before the text was cleaned have their list markers on lines of their own.
-const clipText = (n) => (n.text || '').replace(/^([ \t]*)([•◦▪‣]|\d+[.)])[ \t]*\n+[ \t]*(?=\S)/gm, '$1$2 ');
+// ---------- a clip as Markdown ----------
+// A clip keeps its passage as Markdown (lists, code, tables, headings), so it shows and
+// exports with its shape. Clips kept before that have only plain text: their shape is
+// worked out from it, as well as it can be.
 
-// A note's plain text as light HTML: paragraphs, bulleted and numbered lines.
-function fmt(text) {
-  const t = (text || '').trim();
-  if (!t) return '';
-  return t.split(/\n[ \t]*\n+/).map((par) => '<div class="nf-p">' + par.split('\n').map((l) => {
-    const m = l.match(/^([ \t]*)([•◦▪‣*-]|\d+[.)])[ \t]+(.*)$/);
-    if (!m) return `<div>${escHtml(l)}</div>`;
-    const mk = /[*-]/.test(m[2]) ? '•' : m[2];
-    return `<div class="nf-li" style="--d:${Math.min(4, Math.floor(m[1].replace(/\t/g, '  ').length / 2))}"><span class="nf-mk">${escHtml(mk)}</span><span>${escHtml(m[3])}</span></div>`;
-  }).join('') + '</div>').join('');
+const LIST_LINE = /^([ \t]*)([•◦▪‣*+-]|\d+[.)])[ \t]+(.*)$/;
+// Lines that are a drawing or code, not prose: indented, or only rules, pipes and arrows.
+const looksCode = (lines) => lines.length > 1 && lines.some((l) => !LIST_LINE.test(l) && (/^ {2,}\S/.test(l) || /^[\s|v^<>+=_*\/\\.:─│┌┐└┘├┤┬┴┼↓↑→←-]+$/.test(l)));
+function legacyMd(text) {
+  const t = (text || '').replace(/^([ \t]*)([•◦▪‣]|\d+[.)])[ \t]*\n+[ \t]*(?=\S)/gm, '$1$2 '); // "•" alone on a line
+  return t.split(/\n[ \t]*\n+/).map((par) => {
+    const lines = par.replace(/\s+$/, '').split('\n');
+    if (looksCode(lines)) return '```\n' + lines.join('\n') + '\n```';
+    const out = [];
+    let prevList = null;
+    for (const l of lines) {
+      const m = l.match(LIST_LINE);
+      const isList = !!m;
+      if (prevList !== null && isList !== prevList) out.push(''); // a list and its text apart
+      out.push(m ? m[1].replace(/\t/g, '    ') + (/^\d/.test(m[2]) ? m[2] : '-') + ' ' + m[3] : l.trim());
+      prevList = isList;
+    }
+    return out.join('\n');
+  }).join('\n\n');
+}
+const clipMd = (n) => n.md || legacyMd(n.text);
+
+// Markdown (the subset clips and notes use) as HTML for the panel.
+function inlineHTML(s) {
+  return escHtml(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(\S(?:.*?\S)?)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*\w])\*(\S(?:.*?\S)?)\*(?![*\w])/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<span class="nf-a">$1</span>');
+}
+function fmt(md) {
+  const lines = (md || '').replace(/\r/g, '').trim().split('\n');
+  if (!lines[0] && lines.length === 1) return '';
+  let out = '', para = [], i = 0;
+  const flush = () => { if (para.length) out += `<div class="nf-p">${para.map(inlineHTML).join('<br>')}</div>`; para = []; };
+  while (i < lines.length) {
+    const l = lines[i];
+    let m = l.match(/^\s*(```|~~~)/);
+    if (m) {
+      flush();
+      const body = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) body.push(lines[i]);
+      i++;
+      out += `<pre class="nf-code">${escHtml(body.join('\n'))}</pre>`;
+      continue;
+    }
+    i++;
+    if (!l.trim()) { flush(); continue; }
+    if ((m = l.match(/^#{1,6}\s+(.*)$/))) { flush(); out += `<div class="nf-h">${inlineHTML(m[1])}</div>`; continue; }
+    if ((m = l.match(LIST_LINE))) {
+      flush();
+      const mk = /^\d/.test(m[2]) ? m[2] : '•';
+      const d = Math.min(4, Math.ceil(m[1].replace(/\t/g, '    ').length / 4));
+      out += `<div class="nf-li" style="--d:${d}"><span class="nf-mk">${escHtml(mk)}</span><span>${inlineHTML(m[3])}</span></div>`;
+      continue;
+    }
+    if ((m = l.match(/^>\s?(.*)$/))) { flush(); out += `<div class="nf-q">${inlineHTML(m[1])}</div>`; continue; }
+    if (/^\|.*\|\s*$/.test(l)) {
+      flush();
+      const rows = [l];
+      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().slice(1, -1).split(/(?<!\\)\|/).map((c) => inlineHTML(c.trim().replace(/\\\|/g, '|')));
+      out += '<table class="nf-tbl">' + rows.filter((r) => !/^\|[\s:|-]+\|\s*$/.test(r))
+        .map((r, k) => '<tr>' + cells(r).map((c) => (k ? `<td>${c}</td>` : `<th>${c}</th>`)).join('') + '</tr>').join('') + '</table>';
+      continue;
+    }
+    para.push(l);
+  }
+  flush();
+  return out;
 }
 
 export function initNotes({ store, toast, doc, jump, where = '' }) {
@@ -392,7 +506,7 @@ export function initNotes({ store, toast, doc, jump, where = '' }) {
     const body = (own ? n.text : n.comment) || '';
     const src = showSource && n.title ? `<span class="note-src" title="${escHtml(n.title)}">${escHtml(n.title)}</span>` : '';
     return `<article class="note ${own ? 'own' : 'clip'}${n.id === activeId ? ' active' : ''}" data-id="${escHtml(n.id)}">
-      ${own ? '' : `<div class="note-quote">${fmt(clipText(n))}</div>`}
+      ${own ? '' : `<div class="note-quote">${fmt(clipMd(n))}</div>`}
       <div class="note-view${body.trim() ? '' : ' empty'}">${fmt(body)}</div>
       <textarea class="note-text" rows="1" placeholder="${own ? 'Write a note…' : 'Add your thoughts…'}">${escHtml(body)}</textarea>
       <footer class="note-meta">${src}<span class="note-time">${when(n.at)}</span>
@@ -584,7 +698,9 @@ export function initNotes({ store, toast, doc, jump, where = '' }) {
     for (const n of shown) {
       if (ui.scope === 'all' && n.title !== lastTitle) { out.push(`## ${n.title || 'Untitled'}`); lastTitle = n.title; }
       if (n.kind === 'clip') {
-        out.push(clipText(n).split('\n').map((l) => '> ' + l).join('\n'));
+        // The passage as a quote: every line of it, blank ones too, so lists, code and
+        // tables stay inside the quote and keep their shape.
+        out.push(clipMd(n).split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n'));
         if (n.comment?.trim()) out.push(n.comment.trim());
       } else out.push(n.text.trim());
     }
@@ -631,11 +747,11 @@ export function initNotes({ store, toast, doc, jump, where = '' }) {
     const range = sel.getRangeAt(0);
     const node = elOf(range.startContainer);
     if (!node?.closest('#stage')) return null;
-    const { text, html } = cleanSelection(range);
+    const { text, html, md } = cleanSelection(range);
     if (!text) return null;
     const blockEl = node.closest('[data-b]') || range.cloneContents().querySelector?.('[data-b]');
     const block = blockEl ? Number(blockEl.dataset.b) : null;
-    return { text, html, block, range };
+    return { text, html, md, block, range };
   }
 
   function addSelection() {
@@ -643,7 +759,7 @@ export function initNotes({ store, toast, doc, jump, where = '' }) {
     if (!s) { toast('Select some text first'); return false; }
     const d = current();
     const id = newId();
-    notes.push({ id, kind: 'clip', text: s.text, comment: '', block: s.block, doc: d?.id || '', title: d?.title || '', at: Date.now() });
+    notes.push({ id, kind: 'clip', text: s.text, md: s.md, comment: '', block: s.block, doc: d?.id || '', title: d?.title || '', at: Date.now() });
     saveNotes();
     getSelection().removeAllRanges();
     clipBtn.hidden = true;
