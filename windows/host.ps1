@@ -20,12 +20,12 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Web.Extensio
 Add-Type -Path $core, $forms
 [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::SetLoaderDllFolderPath($Sdk)
 
-$src = (Get-Content -Raw (Join-Path $PSScriptRoot 'procs.cs')) + "`n" + (Get-Content -Raw (Join-Path $PSScriptRoot 'host.cs'))
+$src = (Get-Content -Raw (Join-Path $PSScriptRoot 'procs.cs')) + "`n" + (Get-Content -Raw (Join-Path $PSScriptRoot 'uia.cs')) + "`n" + (Get-Content -Raw (Join-Path $PSScriptRoot 'host.cs'))
 # Both files have their own using lines; C# wants them all at the top.
 $usings = [regex]::Matches($src, '(?m)^using [\w.]+;\s*$') | ForEach-Object { $_.Value.Trim() } | Sort-Object -Unique
 $body = [regex]::Replace($src, '(?m)^using [\w.]+;\s*$', '')
 Add-Type -TypeDefinition (($usings -join "`n") + "`n" + $body) -ReferencedAssemblies @(
-  'System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions', $core, $forms)
+  'System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions', 'UIAutomationClient', 'UIAutomationTypes', 'WindowsBase', $core, $forms)
 
 [GlassReaderHost]::UseSharpDisplayScaling()
 [System.Windows.Forms.Application]::EnableVisualStyles()

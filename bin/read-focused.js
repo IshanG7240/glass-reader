@@ -12,10 +12,13 @@
 // focused that we know → the Claude session picker.
 //
 // Usage:  read-focused.js [--print] [--from kitty|vscode|browser] [--name Edge]
+//                        [--chatgpt ID|- --title TITLE]
 //   --print   write the document and print its path instead of opening it
 //   --from    ask that kind of app, the focused one first (Windows: the reader knows which
 //             window has focus and says so; also for testing)
 //   --name    that one, if it's there (Windows); also what to call it in messages
+//   --chatgpt a chat open in the ChatGPT desktop app: a connected browser reads it from
+//             chatgpt.com (by id, or '-' and --title to look it up by its title)
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -241,9 +244,12 @@ async function main(args) {
 
   const all = records();
   const name = argVal('--name');
+  const chatgpt = argVal('--chatgpt');
   let mine = all.filter((r) => r.app === from).sort(byNewest);
   if (mine.some((r) => r.name === name)) mine = mine.filter((r) => r.name === name);
-  const { rec, how } = from ? { rec: (await choose(mine)).rec || mine[0], how: 'from' } : await choose(all);
+  // A chat from the desktop app: any connected browser will do (the last one used).
+  const { rec, how } = chatgpt ? { rec: mine[0] || null, how: 'chatgpt app' }
+    : from ? { rec: (await choose(mine)).rec || mine[0], how: 'from' } : await choose(all);
   if (rec && name) rec.name = name;
   if (!print) logLine(['PICK', rec ? `${rec.name || rec.app} (${how})` : 'nothing focused → picker']);
 
@@ -251,7 +257,9 @@ async function main(args) {
   if (rec.app === 'kitty') return claude.main(['--last', '--pid', String(rec.pid), ...(print ? ['--print'] : [])]);
 
   if (!print) claude.launch(['--fetching']); // reader up at once, blank, while we fetch
-  const r = await ask(rec.sock, rec.app === 'browser' ? 23000 : 8000);
+  const r = chatgpt
+    ? await ask(rec.sock, 48000, { type: 'capture', chatgpt: { id: chatgpt === '-' ? '' : chatgpt, title: argVal('--title') || '' } })
+    : await ask(rec.sock, rec.app === 'browser' ? 23000 : 8000);
   log(rec, r);
   if (r.error) {
     if (print) return console.error(`${rec.name || rec.app}: ${r.error}`);

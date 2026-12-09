@@ -22,6 +22,7 @@ const net = require('node:net');
 const crypto = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const claude = require('../bin/claude-to-reader.js');
+const codex = require('../bin/codex-to-reader.js');
 const shared = require('../bin/shared-store.js');
 const focus = require('../bin/read-focused.js');
 
@@ -145,11 +146,21 @@ function queue(p, note) {
   });
 }
 
-function showPicker() {
-  if (!rendererReady) { pickerPending = true; return; }
+// Claude Code sessions, then recent Codex threads.
+function sessionList() {
   let list = [];
   try { list = claude.sessionSummaries(); } catch (err) { debug('sessions:', err.message); }
-  send('picker', list);
+  try { list = list.concat(codex.threadSummaries()); } catch (err) { debug('codex threads:', err.message); }
+  return list;
+}
+// A picker entry: a Claude session id, or "codex:<thread id>".
+function docForEntry(id) {
+  return id.startsWith('codex:') ? codex.docForThread(id.slice(6)) : claude.docForSession(id);
+}
+
+function showPicker() {
+  if (!rendererReady) { pickerPending = true; return; }
+  send('picker', sessionList());
   show({ skipInbox: true });
 }
 
@@ -159,12 +170,55 @@ const APPS = {
   vivaldi: ['browser', 'Vivaldi'], code: ['vscode', 'VS Code'], 'code - insiders': ['vscode', 'VS Code'], cursor: ['vscode', 'Cursor'],
 };
 
+// The documents in an app's window, as UI Automation sees them (host.cs / uia.cs).
+const uiaWaiting = new Map();
+function windowDocs(pid) {
+  return new Promise((resolve) => {
+    const id = crypto.randomBytes(6).toString('hex');
+    const t = setTimeout(() => { uiaWaiting.delete(id); resolve([]); }, 5000);
+    uiaWaiting.set(id, (docs) => { clearTimeout(t); resolve(Array.isArray(docs) ? docs : []); });
+    cmd({ c: 'uia', id, pid });
+  });
+}
+
+// The ChatGPT desktop app (ChatGPT.exe; it holds Codex too). A Codex thread is on this
+// computer: read it. A ChatGPT chat lives on chatgpt.com: the browser extension reads it
+// there (with the browser's sign-in), in a background tab.
+async function readChatGPTApp(pid) {
+  const docs = await windowDocs(pid);
+  const main = docs.find((d) => /^app:/.test(d.url || '')) || docs[0];
+  let target = null;
+  try { target = codex.desktopTarget(main?.name || ''); } catch (err) { debug('desktop target:', err.message); }
+  debug('chatgpt app', JSON.stringify(main?.name || ''), JSON.stringify(target));
+  if (target?.kind === 'codex') {
+    const doc = codex.docForThread(target.id);
+    if (doc) { inbox = null; sendOpen(doc.file); return show({ skipInbox: true }); }
+    return cmd({ c: 'balloon', title: 'Glass Reader', text: 'That Codex thread has no answer yet.' });
+  }
+  if (target?.kind === 'chatgpt') {
+    if (!focus.records().some((r) => r.app === 'browser')) {
+      return cmd({ c: 'balloon', title: 'Connect your browser to read ChatGPT chats',
+        text: 'Chats from the ChatGPT app are read through Glass Reader’s browser extension, signed in to ChatGPT: its Options, then Connect.' });
+    }
+    const args = [path.join(ROOT, 'bin', 'read-focused.js'), '--from', 'browser', '--chatgpt', target.id || '-', '--title', target.title || ''];
+    const child = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true });
+    child.on('error', (err) => debug('read chatgpt failed:', err.message));
+    return undefined;
+  }
+  return showPicker();
+}
+
 // Ctrl+Alt+C: whatever the window you were looking at shows (host.cs took a snapshot of
 // it before showing anything). A browser or editor with its Glass Reader extension: the
-// page or the file. Otherwise the Claude Code session in that window, else the picker.
+// page or the file. The ChatGPT app: its chat or Codex thread. Otherwise the Claude
+// Code session in that window, or the Codex CLI's thread, else the picker.
 function readFocused(snap) {
   try {
     const table = snap ? claude.winTable(snap) : null;
+    if (table && /^chatgpt$/i.test(table.name.get(table.fg) || '') && table.fg !== host?.pid) {
+      readChatGPTApp(table.fg).catch((err) => { debug('chatgpt app failed:', err.message); showPicker(); });
+      return undefined;
+    }
     const [kind, name] = (table && APPS[(table.name.get(table.fg) || '').toLowerCase()]) || [];
     const can = (r) => r.app === kind && (kind !== 'browser' || [name, 'the browser'].includes(r.name) || name === 'Vivaldi');
     if (kind === 'browser' && !focus.records().some(can)) {
@@ -181,6 +235,11 @@ function readFocused(snap) {
     debug('read-focused', table?.fg, JSON.stringify(table?.title || ''), f.session?.sessionId || (f.several ? `${f.several} sessions` : 'none'));
     const doc = f.session ? claude.docForSession(f.session.sessionId) : null;
     if (doc) { inbox = null; sendOpen(doc.file); return show({ skipInbox: true }); }
+    // The Codex CLI in that terminal.
+    const thread = !f.session && !f.several && table && table.fg !== host?.pid ? codex.threadForWindow(table) : null;
+    const tdoc = thread ? codex.docForThread(thread) : null;
+    debug('codex thread', thread || 'none');
+    if (tdoc) { inbox = null; sendOpen(tdoc.file); return show({ skipInbox: true }); }
   } catch (err) { debug('read-focused failed:', err.message); }
   return showPicker();
 }
@@ -232,10 +291,10 @@ async function onInvoke(ch, args) {
     }
     case 'read-path': try { return docRef(String(args[0])); } catch { return null; }
     case 'wallpaper': return wallUrl();
-    case 'claude-sessions': try { return claude.sessionSummaries(); } catch { return []; }
+    case 'claude-sessions': return sessionList();
     case 'claude-open':
       try {
-        const doc = claude.docForSession(String(args[0]));
+        const doc = docForEntry(String(args[0]));
         if (!doc) return 'That session has no answers yet.';
         inbox = null;
         sendOpen(doc.file);
@@ -336,6 +395,7 @@ function onHost(line) {
       if (m.item === 'quit') return quit();
       return undefined;
     case 'dialog': { const r = dialogs.get(m.id); dialogs.delete(m.id); return r?.(m.path || null); }
+    case 'uia': { const r = uiaWaiting.get(m.id); uiaWaiting.delete(m.id); return r?.(m.docs); }
     case 'error':
       console.error(m.message);
       return process.exit(1);

@@ -63,7 +63,7 @@ function sites(tls) {
     const u = new URL(req.url, `https://${host}`);
     const hit = s?.routes.find((r) => r.match.test(u.pathname));
     if (!hit) { res.writeHead(404).end('not found'); return; }
-    const body = typeof hit.body === 'function' ? hit.body(u) : hit.body;
+    const body = typeof hit.body === 'function' ? hit.body(u, (k) => req.headers[k.toLowerCase()]) : hit.body;
     if (body?.__status) { res.writeHead(body.__status).end(); return; }
     if (Buffer.isBuffer(body)) { res.writeHead(200, { 'content-type': 'image/png', 'cross-origin-resource-policy': s.corp || 'same-origin' }).end(body); return; }
     const json = typeof body !== 'string';

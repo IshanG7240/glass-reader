@@ -11,6 +11,14 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { fileURLToPath } = require('node:url');
 const claude = require('./bin/claude-to-reader.js');
+const codex = require('./bin/codex-to-reader.js');
+// The picker: Claude Code sessions, then recent Codex threads (ids "codex:<thread>").
+const sessionList = () => {
+  let list = [];
+  try { list = claude.sessionSummaries(); } catch (err) { console.warn('sessions:', err.message); }
+  try { list = list.concat(codex.threadSummaries()); } catch (err) { console.warn('codex threads:', err.message); }
+  return list;
+};
 const shared = require('./bin/shared-store.js');
 
 const ROOT = __dirname;
@@ -207,9 +215,7 @@ function queue(p) {
 // The Claude session picker: running sessions, newest answer first.
 function showPicker() {
   if (!rendererReady) { pickerPending = true; return; }
-  let list = [];
-  try { list = claude.sessionSummaries(); } catch (err) { console.warn('sessions:', err.message); }
-  win.webContents.send('picker', list);
+  win.webContents.send('picker', sessionList());
   show({ skipInbox: true });
 }
 
@@ -271,10 +277,10 @@ ipcMain.handle('read-path', (_e, p) => {
 ipcMain.handle('wallpaper', () => (wallpaper ? 'app://local/__wallpaper' : null));
 ipcMain.on('hide', hide);
 ipcMain.on('open-inbox', () => { if (inbox) { const p = inbox; inbox = null; sendOpen(p); } });
-ipcMain.handle('claude-sessions', () => { try { return claude.sessionSummaries(); } catch { return []; } });
+ipcMain.handle('claude-sessions', () => sessionList());
 ipcMain.handle('claude-open', (_e, id) => {
   try {
-    const doc = claude.docForSession(String(id));
+    const doc = String(id).startsWith('codex:') ? codex.docForThread(String(id).slice(6)) : claude.docForSession(String(id));
     if (!doc) return 'That session has no answers yet.';
     inbox = null;
     sendOpen(doc.file);

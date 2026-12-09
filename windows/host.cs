@@ -5,12 +5,12 @@
 // over stdin/stdout, one JSON object per line:
 //   in:  {"c":"show"} {"c":"hide"} {"c":"post","json":"..."} {"c":"balloon","title","text"}
 //        {"c":"hotkeys","toggle":"Control+Alt+R","read":"Control+Alt+C"} {"c":"dialog","id":1}
-//        {"c":"capture","path":"x.png"} {"c":"quit"}
+//        {"c":"capture","path":"x.png"} {"c":"uia","id":"1","pid":123} {"c":"quit"}
 //   out: {"t":"ready"} {"t":"msg","data":{...from the page...},"files":["dropped file paths"]} {"t":"state","visible":true}
 //        {"t":"backdrop","path":"screen.jpg"} {"t":"zoom","percent":110}
 //        {"t":"hotkey","name":"toggle"|"read","visible","focused","snap":{...procs.cs...}}
 //        {"t":"tray","item":"show"|"open"|"quit"} {"t":"dialog","id":1,"path":"..."}
-//        {"t":"hotkeys","failed":["..."]} {"t":"error","message":"..."}
+//        {"t":"hotkeys","failed":["..."]} {"t":"uia","id":"1","docs":[{"name","url"}]} {"t":"error","message":"..."}
 //
 // Compiled by Windows PowerShell 5.1's Add-Type, so this is C# 5: no string
 // interpolation, no ?. and no => members.
@@ -215,6 +215,19 @@ public class GlassReaderHost : Form {
       case "hotkeys": SetHotkeys(Str(m, "toggle"), Str(m, "read")); break;
       case "dialog": OpenDialog(Str(m, "id")); break;
       case "capture": CapturePage(Str(m, "path")); break;
+      case "uia": {
+        // The documents in an app's window (uia.cs), off the UI thread: the app answers
+        // in its own time, and the first ask can take a few tries.
+        string id = Str(m, "id");
+        int pid;
+        int.TryParse(Str(m, "pid"), out pid);
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate {
+          string docs = "[]";
+          try { if (pid > 0) docs = GlassReaderUia.Documents(pid); } catch { }
+          Emit("{\"t\":\"uia\",\"id\":\"" + id.Replace("\\", "").Replace("\"", "") + "\",\"docs\":" + docs + "}");
+        });
+        break;
+      }
       case "quit": Quit(); break;
     }
   }

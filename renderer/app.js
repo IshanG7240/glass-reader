@@ -982,7 +982,9 @@ async function loadDoc(doc, f, nav = null) {
   st.total = acc || 1;
   st.heads = doc.blocks.flatMap((b, i) => (/^h[1-3]$/.test(b.type) ? [i] : []));
   st.pos = clamp(store.get('gr:pos:' + st.key, 0), 0, doc.blocks.length - 1);
-  const fromClaude = /[\\/]glass-reader[\\/]claude[\\/]/.test(f.path || '');
+  // A Claude Code session or a Codex thread (documents the app writes for them).
+  const agent = { claude: 'Claude', codex: 'Codex' }[/[\\/]glass-reader[\\/](claude|codex)[\\/]/.exec(f.path || '')?.[1]] || '';
+  const fromClaude = !!agent;
   // A Claude conversation opens at its latest prompt; earlier turns are above it.
   // So does a chat captured from the browser (ChatGPT, Claude, Gemini).
   const isChat = fromClaude || (/[\\/]glass-reader[\\/]captures[\\/]/.test(f.path || '') && doc.blocks.some((b) => b.anchor?.startsWith('gr-turn')));
@@ -1003,7 +1005,7 @@ async function loadDoc(doc, f, nav = null) {
     const n = doc.blocks.filter((b) => b.anchor?.startsWith('gr-turn')).length;
     const back = st.back.length && !nav;
     toast(n > 1 ? `Latest answer · ${n - 1} earlier above${back ? ' · Backspace goes back' : ''}`
-      : back ? `${fromClaude ? 'Claude’s answer' : 'The answer'} · Backspace returns to what you were reading` : fromClaude ? 'Claude’s answer' : 'The answer');
+      : back ? `${agent ? `${agent}’s answer` : 'The answer'} · Backspace returns to what you were reading` : agent ? `${agent}’s answer` : 'The answer');
   }
   else if (nav) toast(`${nav === 'back' ? '←' : '→'} ${doc.title}`);
   else if (st.pos > 0) toast(`Resumed at ${Math.round(st.cum[st.pos] / st.total * 100)}%`);
@@ -1022,10 +1024,12 @@ function historyEntry(doc, f, isChat, fromClaude) {
   const path = api?.inPage ? null : f.path || null; // in a web page, "paths" are only labels
   if (!url && !path) return null;
   const captured = /[\\/]glass-reader[\\/]captures[\\/]/.test(f.path || '');
-  const session = fromClaude ? /session-([\w-]+)\.md$/.exec(f.path)?.[1] || null : null;
+  // Its session, to open again (a Codex thread's id is "codex:<thread>").
+  const thread = fromClaude ? /[\\/]thread-([\w-]+)\.md$/.exec(f.path)?.[1] : null;
+  const session = fromClaude ? (thread ? 'codex:' + thread : /session-([\w-]+)\.md$/.exec(f.path)?.[1] || null) : null;
   const kind = fromClaude ? 'claude' : isChat ? 'chat' : captured || url ? 'page' : 'file';
   const host = url ? hostOf(url) : '';
-  const site = fromClaude ? 'Claude Code' : SITES[host] || host
+  const site = fromClaude ? (thread ? 'Codex' : 'Claude Code') : SITES[host] || host
     || (captured ? (isChat ? 'Chat' : 'Web page') : (f.name.match(/\.(\w+)$/)?.[1] || '').toUpperCase());
   // A capture's file is new each time on a phone; the chat itself is the same one.
   const id = url || (session ? 'claude:' + session : captured ? `${kind}:${doc.title}` : path);
@@ -1098,14 +1102,14 @@ function showPicker(list) {
   picker.sel = 0;
   const box = $('#picker-list');
   box.innerHTML = '';
-  if (!picker.list.length) box.innerHTML = '<p class="empty">No Claude Code sessions are running.</p>';
+  if (!picker.list.length) box.innerHTML = '<p class="empty">No Claude Code sessions are running, and no Codex threads from the last few days.</p>';
   picker.list.forEach((s, i) => {
     const b = document.createElement('button');
     b.className = 'sess' + (s.words ? '' : ' none');
     const meta = [s.project !== s.name && s.project, s.where, s.status === 'busy' ? 'working…' : '', ago(s.at)].filter(Boolean).join(' · ');
     b.innerHTML = `<span class="num">${i < 9 ? i + 1 : ''}</span>
       <span class="main"><span class="name">${esc(s.name)}</span><span class="meta">${esc(meta)}</span>
-      <span class="prompt">${s.prompt ? esc(s.prompt) : s.words ? 'Claude’s answer' : 'No answers yet'}</span></span>
+      <span class="prompt">${s.prompt ? esc(s.prompt) : s.words ? (String(s.sessionId).startsWith('codex:') ? 'Codex’s answer' : 'Claude’s answer') : 'No answers yet'}</span></span>
       <span class="words">${s.words ? s.words.toLocaleString() + ' words' : ''}</span>`;
     b.onclick = () => pickSession(i);
     b.onmousemove = () => { if (picker.sel !== i) { picker.sel = i; markPicker(); } };

@@ -115,7 +115,7 @@ async function onApp(msg) {
   port?.postMessage({ type: 'ack', id: msg.id });
   const t0 = Date.now(), debug = {};
   let page;
-  try { page = await captureFront(debug); } catch (e) { page = { error: String(e?.message || e) }; }
+  try { page = msg.chatgpt ? await captureChatGPT(msg.chatgpt, debug) : await captureFront(debug); } catch (e) { page = { error: String(e?.message || e) }; }
   if (page.error && /Cannot access|permission/i.test(page.error)) page.error = 'Glass Reader isn’t allowed on this site. Allow it on all sites on the browser’s extensions page.';
   page.debug = { v: chrome.runtime.getManifest().version, ...debug, ...(page.dbg || {}), ms: Date.now() - t0, chars: page.text ?? (page.content || page.diff || '').length };
   delete page.dbg;
@@ -132,6 +132,64 @@ async function captureFront(debug = {}) {
   } catch { /* no normal window */ }
   if (!tab) [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   return captureTab(tab, debug);
+}
+
+// A chat open in the ChatGPT desktop app ({ id, title } from the app's own records): read
+// from chatgpt.com with this browser's sign-in. A tab already showing it is read as it is;
+// otherwise a tab opens in the background for it and closes again.
+async function captureChatGPT(want, debug = {}) {
+  const GPT = /^https:\/\/(chatgpt\.com|chat\.openai\.com)\//;
+  let id = String(want?.id || '').replace(/[^\w-]/g, '');
+  const open = (await chrome.tabs.query({})).filter((t) => GPT.test(t.url || ''));
+  const there = id && open.find((t) => new URL(t.url).pathname.includes(id));
+  debug.chatgpt = id ? 'by id' : 'by title';
+  if (there) return captureTab(there, debug);
+  const ready = async (tabId) => {
+    for (const end = Date.now() + 20000; Date.now() < end;) {
+      const t = await chrome.tabs.get(tabId);
+      if (t.status === 'complete' && GPT.test(t.url || '')) return t;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error('chatgpt.com took too long to load.');
+  };
+  const tab = await chrome.tabs.create({ url: id ? `https://chatgpt.com/c/${id}` : 'https://chatgpt.com/', active: false });
+  try {
+    let t = await ready(tab.id);
+    if (!id) {
+      // Only its title is known (an older desktop app): look it up among your chats.
+      const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [String(want?.title || '')], func: chatByTitle });
+      id = r?.result?.id || '';
+      if (!id) return { error: r?.result?.error || `No ChatGPT chat called “${want?.title}” in this browser’s ChatGPT account.` };
+      await chrome.tabs.update(tab.id, { url: `https://chatgpt.com/c/${id}` });
+      await new Promise((r2) => setTimeout(r2, 300));
+      t = await ready(tab.id);
+    }
+    const page = await captureTab(t, debug);
+    if (!page.error && page.chat !== 'ChatGPT') return { error: 'ChatGPT didn’t send that chat here. Is this browser signed in to ChatGPT with the same account as the app?' };
+    return page;
+  } finally {
+    chrome.tabs.remove(tab.id).catch(() => {});
+  }
+}
+
+// Runs in a chatgpt.com tab: the newest of your chats with this title. → { id } or { error }
+async function chatByTitle(title) {
+  const norm = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const want = norm(title);
+  if (!want) return { error: 'The ChatGPT app didn’t say which chat is open.' };
+  let sess = null;
+  try { sess = await (await fetch('/api/auth/session', { credentials: 'include' })).json(); } catch { /* signed out */ }
+  if (!sess?.accessToken) return { error: 'Sign in to ChatGPT in this browser to read chats from the ChatGPT app.' };
+  const headers = { Authorization: `Bearer ${sess.accessToken}` };
+  for (let offset = 0; offset < 400; offset += 100) {
+    const r = await fetch(`/backend-api/conversations?offset=${offset}&limit=100&order=updated`, { credentials: 'include', headers });
+    if (!r.ok) return { error: `ChatGPT didn’t list your chats (${r.status}).` };
+    const items = (await r.json())?.items || [];
+    const hit = items.find((c) => norm(c.title) === want);
+    if (hit?.id) return { id: hit.id };
+    if (items.length < 100) break;
+  }
+  return null;
 }
 
 chrome.windows.onFocusChanged.addListener((id) => {

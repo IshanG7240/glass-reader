@@ -451,19 +451,19 @@ function demoteHeadings(md, by = 2) {
 
 const quote = (s) => s.split('\n').map((l) => '> ' + l.replace(/^(\s*)#/, '$1\\#')).join('\n');
 
-function buildMarkdown(all, { name, cwd }) {
+function buildMarkdown(all, { name, cwd, agent = 'Claude' }) {
   const list = all.slice(-MAX_TURNS);
   const project = cwd ? path.basename(cwd) : '';
-  const title = name || firstLine(list[0]?.prompt || '', 80) || 'Claude conversation';
+  const title = name || firstLine(list[0]?.prompt || '', 80) || `${agent} conversation`;
   const time = (ts) => { const d = new Date(ts); return isNaN(d) ? '' : d.toTimeString().slice(0, 5); };
   const parts = [
     `# ${title}`,
-    `*Claude${project ? ` · ${project}` : ''} · ${all.length} answer${all.length === 1 ? '' : 's'}${all.length > list.length ? ` (last ${list.length} shown)` : ''}*`,
+    `*${agent}${project ? ` · ${project}` : ''} · ${all.length} answer${all.length === 1 ? '' : 's'}${all.length > list.length ? ` (last ${list.length} shown)` : ''}*`,
   ];
   const clip = (p) => p.length > 1500 ? p.slice(0, 1500) + ' …' : p;
   list.forEach((t, i) => {
     const auto = !t.prompt;
-    const head = firstLine(t.prompt || t.trigger || '', 120) || 'Claude’s answer';
+    const head = firstLine(t.prompt || t.trigger || '', 120) || `${agent}’s answer`;
     const meta = [time(t.ts), `${wordCount(t.text).toLocaleString()} words`].filter(Boolean).join(' · ');
     parts.push(i ? '---' : '');
     // Raw HTML heading: the id lets the reader find each prompt (and open at the last).
@@ -471,7 +471,7 @@ function buildMarkdown(all, { name, cwd }) {
     parts.push(`<h2 id="gr-turn-${i + 1}${auto ? '-auto' : ''}">${escHtml(head)}</h2>`);
     const prompt = (t.prompt || '').replace(/<!--[\s\S]*?-->/g, '').trim();
     if (prompt.replace(/\s+/g, ' ').length > head.length + 2) parts.push(quote(clip(prompt)));
-    for (const x of t.extra || []) parts.push('*You added, while Claude was working:*', quote(clip(x)));
+    for (const x of t.extra || []) parts.push(`*You added, while ${agent} was working:*`, quote(clip(x)));
     parts.push(`*${meta}*`, demoteHeadings(t.text));
   });
   return parts.filter((p) => p !== '').join('\n\n') + '\n';

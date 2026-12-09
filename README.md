@@ -20,7 +20,7 @@ away. Just the text, in good type, with maths, tables, code and images intact.
   full, opening at the latest answer. Formulas, images, canvases and artifacts come along.
 - **Any web page:** articles (just the article), GitHub READMEs, issues and diffs, Google Docs.
 - **Files:** PDF, EPUB, Word, Markdown, HTML, text.
-- **Claude Code sessions** (desktop): the whole session as one document instead of a scrolling terminal.
+- **Claude Code sessions and Codex threads** (desktop): the whole session as one document instead of a scrolling terminal. On Windows, chats open in the **ChatGPT desktop app** too.
 - **Five layouts** (Column, Book, Focus, Cinema, Prompter) and **ten backgrounds**, from see-through glass to themes
   matched to the light in your room.
 - **Notes and history:** keep passages, write your own notes, and get back to anything you've read.
@@ -35,7 +35,7 @@ Pick where you read. Each takes a few minutes.
 | **Chrome, Edge, Brave** | A toolbar button: the page you're on opens in the reader. Opens files too. | [Steps](#browser-chrome-edge-brave) |
 | **iPad, iPhone** | A READ tab on ChatGPT, Claude and Gemini chats in Safari | [Steps](#ipad-and-iphone) |
 | **Android** | Reads chats straight from the ChatGPT, Claude and Gemini apps | [Steps](#android) |
-| **Windows** | Everything: **Ctrl+Alt+C** reads whatever you're looking at (page, editor file, Claude Code) | [Steps](#windows) |
+| **Windows** | Everything: **Ctrl+Alt+C** reads whatever you're looking at (page, editor file, Claude Code, Codex, the ChatGPT app) | [Steps](#windows) |
 | **Linux** | The same, for GNOME | [Steps](#linux) |
 
 On a computer, start with the browser extension. Add the Windows or Linux app if you want one key that works

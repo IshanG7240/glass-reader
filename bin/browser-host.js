@@ -89,7 +89,9 @@ process.stdin.on('close', quit);
 // extension itself is stuck (reload it); an ack but no answer means a slow page.
 const acked = new Map();
 const started = new Map();
-function capture() {
+// chatgpt: { id, title } for a chat from the ChatGPT desktop app, read from chatgpt.com
+// in a background tab (slower: the tab has to load first).
+function capture(chatgpt = null) {
   return new Promise((resolve) => {
     const id = nextId++;
     started.set(id, Date.now());
@@ -97,9 +99,10 @@ function capture() {
     acked.set(id, () => { ack = true; acked.delete(id); });
     const finish = (page) => { clearTimeout(t1); clearTimeout(t2); acked.delete(id); waiting.delete(id); resolve(page); };
     const t1 = setTimeout(() => { if (!ack) finish({ error: `${name}'s Glass Reader extension didn't respond. Reload it in ${name}'s extensions page.` }); }, 2500);
-    const t2 = setTimeout(() => finish({ error: `The page took too long to read (over 20 s).` }), 20000);
+    const limit = chatgpt ? 45000 : 20000;
+    const t2 = setTimeout(() => finish({ error: `The page took too long to read (over ${limit / 1000} s).` }), limit);
     waiting.set(id, (page) => finish(page || { error: 'Nothing to read on this tab.' }));
-    send({ type: 'capture', id });
+    send(chatgpt ? { type: 'capture', id, chatgpt } : { type: 'capture', id });
   });
 }
 
@@ -131,7 +134,9 @@ const server = net.createServer((c) => {
     let req = {};
     try { req = JSON.parse(buf.split('\n')[0]); } catch { /* treat as capture */ }
     if (req.type === 'focus') return c.end(JSON.stringify({ focused: await focusNow() }));
-    const page = await capture();
+    const want = req.chatgpt && typeof req.chatgpt === 'object'
+      ? { id: String(req.chatgpt.id || '').replace(/[^\w-]/g, '').slice(0, 64), title: String(req.chatgpt.title || '').slice(0, 300) } : null;
+    const page = await capture(want);
     c.end(JSON.stringify(page));
   });
   c.on('error', () => {});
