@@ -318,7 +318,9 @@ async function readOther(w, table, name) {
   const text = String(g?.text || '').replace(/\uFFFC/g, '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n');
   debug('other app', name, JSON.stringify(table.title), `${text.length} chars`);
   if (text.trim().length >= 40) {
-    const title = (g?.doc?.name || table.title || name || 'Window').replace(/\s+[-–—]\s+[^-–—]+$/, '').trim() || 'Window';
+    // The window's title ("notes.txt - Notepad" → "notes.txt"); a document's name is often
+    // just its role ("Text editor").
+    const title = (table.title || g?.doc?.name || name || 'Window').replace(/\s+[-–—]\s+[^-–—]+$/, '').trim() || 'Window';
     return openDoc(focus.writeDoc({ kind: 'text', title, content: text }));
   }
   return showPicker();
@@ -347,6 +349,9 @@ function readFocused(snap) {
       return void child.on('error', fallback);
     }
     if (app.kind === 'terminal') return void readTerminal(w, table, app.name).catch(fallback);
+    // The desktop and File Explorer: every program runs under explorer.exe, so "sessions
+    // in this window" would be all of them. The picker it is.
+    if (/^explorer$/i.test(table.name.get(table.fg) || '')) return showPicker();
     // Anything else: a terminal-like window holding a Claude Code session (e.g. a third-party
     // terminal), else whatever the window shows.
     const f = claude.focusedSessionWin(table);
