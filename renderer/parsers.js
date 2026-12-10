@@ -278,6 +278,7 @@ function svgSrc(svg, skipIcons = false) {
 export function htmlToBlocks(root, opts = {}) {
   normalizeMath(root);
   const blocks = [];
+  let quotes = 0, writings = 0;
   const pushImg = (img) => {
     let src = (img.getAttribute('src') || '').trim();
     if (!src) return;
@@ -337,7 +338,13 @@ export function htmlToBlocks(root, opts = {}) {
       if (/\b(language-)?mermaid\b/.test(cls)) pushDiagram('mermaid', el.textContent);
       else blocks.push({ type: 'code', text: el.textContent.replace(/\n+$/, ''), lang: (cls.match(/\blanguage-([\w+-]+)/) || [])[1] || '', ...(ctx.quote ? { quote: true } : {}) });
     }
-    else if (t === 'blockquote') walk(el, { ...ctx, quote: true });
+    else if (t === 'blockquote') {
+      // Everything from one quote is marked as such (a chat prompt's card holds it all:
+      // its tables, pictures and code too), and with which quote it came from.
+      const from = blocks.length, q = ++quotes;
+      walk(el, { ...ctx, quote: true });
+      for (let k = from; k < blocks.length; k++) blocks[k].quote = q;
+    }
     else if (t === 'hr') blocks.push({ type: 'hr', text: '' });
     else if (t === 'table') blocks.push({ type: 'table', html: sanitize(el, TABLE_OK, true), text: norm(el.textContent) });
     else if (/\bmermaid\b/.test(el.className || '')) pushDiagram('mermaid', el.textContent);
@@ -359,6 +366,15 @@ export function htmlToBlocks(root, opts = {}) {
       if (t === 'div' && n.classList.contains('gr-ui') && !ctx.quote) {
         flush(ctx);
         blocks.push({ type: 'ui', html: sanitizeUI(n), text: norm(n.textContent) });
+        continue;
+      }
+      // A draft a chat wrote for you to copy (ChatGPT's "Writing" block): its blocks as
+      // usual, marked as one section, which the reader frames.
+      if (t === 'div' && n.classList.contains('gr-writing') && !ctx.quote) {
+        flush(ctx);
+        const from = blocks.length, w = ++writings;
+        walk(n, ctx);
+        for (let k = from; k < blocks.length; k++) blocks[k].writing = w;
         continue;
       }
       if (isDisplayMath(n)) {
