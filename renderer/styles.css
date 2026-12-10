@@ -902,7 +902,7 @@ body.fetching #stage, body.fetching #hud, body.fetching #welcome { visibility: h
 .sess .name { font-size: 17px; font-weight: 620; color: var(--fg-strong); white-space: nowrap; overflow: hidden; }
 .sess .meta { font-size: 12.5px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Where it's from (VS Code, Terminal, ChatGPT app…): softly highlighted. */
-.sess .meta .src { font-weight: inherit; color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, transparent); padding: 1px 6px; border-radius: 5px; margin-right: 2px; }
+.sess .meta .src { font-weight: 540; color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, transparent); padding: 1px 6px; border-radius: 5px; margin-right: 2px; }
 /* Picker rows: a mark for what it is, the title (its state at the right), one quiet line. */
 .sess .kmark { position: relative; width: 22px; height: 22px; margin-top: 2px; display: grid; place-items: center; border-radius: 7px; background: var(--panel); }
 .sess .kmark svg { width: 14px; height: 14px; }
