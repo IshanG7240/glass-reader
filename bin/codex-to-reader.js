@@ -139,7 +139,17 @@ function threadTurns(entries) {
 
 const metaOf = (entries) => entries.find((e) => e.type === 'session_meta')?.payload || {};
 const WHERE = { cli: 'Terminal', exec: 'Terminal', vscode: 'VS Code', desktop: 'ChatGPT app' };
-const whereOf = (meta) => (/desktop/.test(meta.originator || '') ? 'ChatGPT app' : WHERE[typeof meta.source === 'string' ? meta.source : ''] || 'Codex');
+// Which app wrote it: "originator" says (codex_vscode, codex-tui, codex_work_desktop);
+// "source" says "vscode" for all of them, so it's only the fallback.
+const whereOf = (meta) => {
+  const o = String(meta.originator || '');
+  if (/desktop/.test(o)) return 'ChatGPT app';
+  if (/vscode/.test(o)) return 'VS Code';
+  if (/tui|cli|exec/.test(o)) return 'Terminal';
+  return WHERE[typeof meta.source === 'string' ? meta.source : ''] || 'Codex';
+};
+// Codex's own helpers (a "guardian" reviewing a step): not threads you had.
+const isSubagent = (meta) => !!(meta.source && typeof meta.source === 'object' && meta.source.subagent);
 
 // Writes the thread's document; returns { file, last } or null if there's nothing to read.
 function docForThread(id) {
@@ -172,21 +182,27 @@ const firstLine = (s, max) => {
 };
 
 // Recent threads for the session picker, in its format (ids start with "codex:").
-function threadSummaries({ days = 3, max = 12 } = {}) {
+// keep(meta, where) narrows them down (VS Code: its own threads in that window's folders).
+function threadSummaries({ days = 3, max = 12, keep = null } = {}) {
   const names = threadNames();
   const since = Date.now() - days * 864e5;
   const out = [];
-  for (const r of rollouts().filter((x) => x.m >= since).slice(0, max)) {
+  for (const r of rollouts().filter((x) => x.m >= since && !/[\\/]archived_sessions[\\/]/.test(x.p)).slice(0, keep ? max * 4 : max)) {
+    if (out.length >= max) break;
     let entries = [];
     try { entries = readLines(r.p); } catch { continue; }
+    const meta = metaOf(entries);
+    if (isSubagent(meta) || (keep && !keep(meta, whereOf(meta)))) continue;
     const all = threadTurns(entries);
     if (!all.length) continue;
-    const meta = metaOf(entries), last = all[all.length - 1];
+    const last = all[all.length - 1];
     out.push({
       sessionId: 'codex:' + r.id,
       name: names.get(r.id) || firstLine(all[0].prompt || last.trigger, 80) || 'Codex thread',
       project: meta.cwd ? path.basename(meta.cwd) : '',
-      where: `Codex · ${whereOf(meta)}`,
+      cwd: meta.cwd || '',
+      kind: 'codex',
+      where: whereOf(meta),
       status: '',
       at: Date.parse(last.ts || '') || r.m,
       prompt: firstLine(last.prompt || last.trigger, 110),

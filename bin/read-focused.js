@@ -4,7 +4,8 @@
 // GNOME on Wayland won't tell apps which window has focus, so each app reports it
 // itself, in ~/.cache/glass-reader/focus/:
 //   kitty             kitty_focus_watcher.py   → the Claude Code session in that tab
-//   VS Code / Cursor  extension/vscode         → the open file (or the selection)
+//   VS Code / Cursor  extension/vscode         → a choice of what that window has open:
+//                                                its files, Claude Code sessions, Codex threads
 //   Brave / Chrome    extension/standalone     → the article, GitHub README, or selection
 // Records can be stale, so at the key press the apps with a socket are asked directly;
 // kitty's record is the fallback. VS Code
@@ -25,6 +26,7 @@ const os = require('node:os');
 const net = require('node:net');
 const path = require('node:path');
 const claude = require('./claude-to-reader.js');
+const codex = require('./codex-to-reader.js');
 
 const CACHE = path.join(os.homedir(), '.cache', 'glass-reader');
 const FOCUS_DIR = path.join(CACHE, 'focus');
@@ -193,6 +195,86 @@ function log(rec, r) {
   } catch { /* ignore */ }
 }
 
+// A capture as a file to open. A saved file the reader understands opens as itself:
+// relative images work and your place in it is remembered.
+const docFile = (r) => (r.kind === 'file' || (r.file && !r.dirty && !r.selection && READER_EXT.test(r.file)) ? r.file : writeDoc(r));
+
+// ---------- VS Code: everything that window has open ----------
+// A window can show several files, Claude Code sessions (its panel or terminals) and
+// Codex threads at once, and which one you mean is hard to guess, so the reader offers
+// them all, what you're looking at first. Entries use the picker's format; a file's id
+// is "vscode:" + which window and file, read only when you pick it.
+
+const norm = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const inFolder = (p, dir) => { const rel = path.relative(dir, p); return !rel.startsWith('..') && !path.isAbsolute(rel); };
+const choiceId = (o) => 'vscode:' + Buffer.from(JSON.stringify(o)).toString('base64url');
+const choiceOf = (id) => { try { return JSON.parse(Buffer.from(String(id).slice(7), 'base64url').toString()); } catch { return null; } };
+
+// → { app, items } or null if the window's extension is too old to say.
+async function vscodeChoices(rec, { table } = {}) {
+  const o = await ask(rec.sock, 4000, { type: 'options' });
+  if (o?.kind !== 'options') return null;
+  const app = /^visual studio code/i.test(o.app || '') ? 'VS Code' : o.app || rec.name || 'VS Code';
+  const folders = (o.folders || []).filter(Boolean);
+  const tabs = Array.isArray(o.tabs) ? o.tabs : [];
+  const shown = (kind) => new Map(tabs.filter((t) => t.kind === kind).map((t) => [norm(t.label), t]));
+  const where = (f) => { const d = folders.find((x) => inFolder(f, x)); return d ? path.relative(d, f) : f; };
+
+  const files = tabs.filter((t) => t.kind === 'file' || (t.kind === 'preview' && t.active)).map((t) => ({
+    sessionId: choiceId({ sock: rec.sock, uri: t.kind === 'file' ? t.uri : null }),
+    kind: 'file', active: !!t.active,
+    name: t.label + (t.uri && t.uri === o.selection ? ' (selection)' : ''),
+    project: '', where: app, unsaved: !!t.dirty || !t.file, preview: t.kind === 'preview',
+    status: '', at: 0, words: 0, prompt: t.file ? where(t.file) : '',
+  }));
+
+  // Claude Code under this window: its panel's sessions run under the extension host,
+  // terminal ones under their shell.
+  const pids = [o.host, ...(o.terms || []).map((t) => t.pid)].filter((p) => Number.isInteger(p) && p > 0);
+  let sessions = [];
+  try {
+    const ids = new Set(claude.sessionForPids(pids, { table, all: true }).map((x) => x.sessionId));
+    const tabsOf = shown('claude');
+    sessions = claude.sessionSummaries().filter((x) => ids.has(x.sessionId)).map((x) => {
+      const t = tabsOf.get(norm(x.name));
+      return { ...x, kind: 'claude', active: !!t?.active, open: !!t, where: x.where === 'Terminal' ? `${app} · terminal` : `${app} · panel` };
+    });
+  } catch { /* no sessions */ }
+
+  // Codex: its threads from VS Code in this window's folders (the last two weeks).
+  let threads = [];
+  if (folders.length) {
+    try {
+      const tabsOf = shown('codex');
+      threads = codex.threadSummaries({ days: 14, max: 8, keep: (m, w) => w === 'VS Code' && m.cwd && folders.some((d) => inFolder(m.cwd, d)) })
+        .map((x) => { const t = tabsOf.get(norm(x.name)); return { ...x, kind: 'codex', active: !!t?.active, open: !!t, where: `${app} · panel` }; });
+    } catch { /* none */ }
+  }
+  const convo = (a, b) => (b.open - a.open) || (b.at - a.at);
+  const items = [...files, ...sessions.sort(convo), ...threads.sort(convo)];
+  const now = items.findIndex((x) => x.active);
+  if (now > 0) items.unshift(...items.splice(now, 1));
+  return { app, items };
+}
+
+// Opens a picker entry: a Claude session id, "codex:<thread>" or a VS Code file.
+// → { file } or { error }.
+async function openEntry(id) {
+  id = String(id);
+  if (id.startsWith('vscode:')) {
+    const c = choiceOf(id);
+    const rec = c && records().find((r) => r.app === 'vscode' && r.sock === c.sock);
+    if (!rec) return { error: 'That window is closed.' };
+    const r = await ask(rec.sock, 8000, c.uri ? { type: 'capture', uri: c.uri } : { type: 'capture' });
+    log(rec, r);
+    if (r.error) return { error: r.error };
+    if (r.kind === 'claude') return { error: 'That tab has nothing to read.' };
+    return { file: docFile(r) };
+  }
+  const doc = id.startsWith('codex:') ? codex.docForThread(id.slice(6)) : claude.docForSession(id);
+  return doc ? { file: doc.file } : { error: 'That one has no answers yet.' };
+}
+
 // ---------- who has focus ----------
 
 const byNewest = (a, b) => (b.t || 0) - (a.t || 0);
@@ -256,6 +338,24 @@ async function main(args) {
   if (!rec) return print ? console.log('Nothing focused that Glass Reader knows; would open the picker.') : claude.main(['--pick']);
   if (rec.app === 'kitty') return claude.main(['--last', '--pid', String(rec.pid), ...(print ? ['--print'] : [])]);
 
+  // VS Code: offer everything the window has open (one thing: just open it).
+  const ch = rec.app === 'vscode' && !chatgpt ? await vscodeChoices(rec).catch(() => null) : null;
+  if (ch) {
+    if (print) { for (const x of ch.items) console.log(`${x.kind.padEnd(6)} ${x.name}  (${x.where})`); return; }
+    if (!ch.items.length) return claude.main(['--pick']);
+    if (ch.items.length > 1) {
+      fs.mkdirSync(CACHE, { recursive: true });
+      const list = path.join(CACHE, 'pick-list.json');
+      fs.writeFileSync(list, JSON.stringify({ title: ch.app, items: ch.items }));
+      const l = await claude.launch([`--pick-list=${list}`]);
+      return l.ok ? undefined : claude.fail(`Glass Reader couldn't open: ${l.error}`);
+    }
+    const one = await openEntry(ch.items[0].sessionId);
+    if (one.error) return claude.fail(`${ch.app}: ${one.error}`);
+    const l = await claude.launch([one.file]);
+    return l.ok ? undefined : claude.fail(`Glass Reader couldn't open: ${l.error}`);
+  }
+
   if (!print) claude.launch(['--fetching']); // reader up at once, blank, while we fetch
   const r = chatgpt
     ? await ask(rec.sock, 48000, { type: 'capture', chatgpt: { id: chatgpt === '-' ? '' : chatgpt, title: argVal('--title') || '' } })
@@ -271,16 +371,14 @@ async function main(args) {
   }
   if (r.kind === 'claude') return claude.main(['--last', '--pid', r.pids.join(','), ...(print ? ['--print'] : [])]);
 
-  // A saved file the reader understands opens as itself: relative images work and
-  // your place in it is remembered.
-  const file = r.kind === 'file' || (r.file && !r.dirty && !r.selection && READER_EXT.test(r.file)) ? r.file : writeDoc(r);
+  const file = docFile(r);
   if (print) { console.log(file); return; }
   const l = await claude.launch([file]);
   if (!l.ok) return claude.fail(`Glass Reader couldn't open: ${l.error}`);
   console.log(`Opened "${r.title || path.basename(file)}" from ${rec.name || rec.app}.`);
 }
 
-module.exports = { writeDoc, absolutizeMarkdown, records, parseDiff, diffMarkdown };
+module.exports = { writeDoc, absolutizeMarkdown, records, parseDiff, diffMarkdown, ask, choose, vscodeChoices, openEntry };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((err) => { claude.fail(String(err.stack || err)); });

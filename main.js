@@ -94,6 +94,7 @@ function parseArgs(argv, cwd = process.cwd()) {
     else if (a === '--queue') out.action = 'queue';
     else if (a === '--background') out.action = 'background';
     else if (a === '--claude-picker') out.action = 'picker';
+    else if (a.startsWith('--pick-list=')) { out.action = 'pick-list'; out.list = a.slice(12); } // VS Code's choices (read-focused.js)
     else if (a === '--fetching') out.action = 'fetching';
     else if (!a.startsWith('-')) {
       const p = path.resolve(cwd, a);
@@ -213,10 +214,16 @@ function queue(p) {
 }
 
 // The Claude session picker: running sessions, newest answer first.
-function showPicker() {
-  if (!rendererReady) { pickerPending = true; return; }
-  win.webContents.send('picker', sessionList());
+function showPicker(choices = null) {
+  if (!rendererReady) { pickerPending = choices || true; return; }
+  win.webContents.send('picker', choices || sessionList());
   show({ skipInbox: true });
+}
+// A list from read-focused.js (VS Code's choices), in a file it wrote for us.
+function showPickList(file) {
+  let o = null;
+  try { o = JSON.parse(fs.readFileSync(file, 'utf8')); fs.rmSync(file, { force: true }); } catch { /* gone */ }
+  return o && Array.isArray(o.items) ? showPicker({ title: String(o.title || ''), items: o.items }) : showPicker();
 }
 
 function quit() {
@@ -278,12 +285,12 @@ ipcMain.handle('wallpaper', () => (wallpaper ? 'app://local/__wallpaper' : null)
 ipcMain.on('hide', hide);
 ipcMain.on('open-inbox', () => { if (inbox) { const p = inbox; inbox = null; sendOpen(p); } });
 ipcMain.handle('claude-sessions', () => sessionList());
-ipcMain.handle('claude-open', (_e, id) => {
+ipcMain.handle('claude-open', async (_e, id) => {
   try {
-    const doc = String(id).startsWith('codex:') ? codex.docForThread(String(id).slice(6)) : claude.docForSession(String(id));
-    if (!doc) return 'That session has no answers yet.';
+    const r = await require('./bin/read-focused.js').openEntry(String(id));
+    if (r.error) return r.error;
     inbox = null;
-    sendOpen(doc.file);
+    sendOpen(r.file);
     return null;
   } catch (err) { return String(err.message || err); }
 });
@@ -297,7 +304,7 @@ ipcMain.on('log', (_e, ...a) => console.log('[renderer]', ...a));
 ipcMain.on('ready', () => {
   rendererReady = true;
   if (queuedPath) { const p = queuedPath; queuedPath = null; sendOpen(p); }
-  if (pickerPending) { pickerPending = false; showPicker(); }
+  if (pickerPending) { const p = pickerPending; pickerPending = false; showPicker(p === true ? null : p); }
 });
 
 // ---------- lifecycle ----------
@@ -318,6 +325,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     if (a.action === 'queue' && a.file) return queue(a.file);
     if (a.action === 'picker') return showPicker();
+    if (a.action === 'pick-list') return showPickList(a.list);
     if (a.action === 'fetching') { // Ctrl+Alt+C: something is on its way; don't show the old page meanwhile
       // The page can beat this signal here (two separate launches); then it's already open.
       if (rendererReady && Date.now() - lastOpenAt > 5000) win.webContents.send('fetching');
@@ -381,6 +389,7 @@ if (!app.requestSingleInstanceLock()) {
     if (a.action === 'queue') inbox = a.file;
     else if (a.file) sendOpen(a.file);
     if (a.action === 'picker') showPicker();
+    else if (a.action === 'pick-list') showPickList(a.list);
     else if (!['background', 'queue'].includes(a.action)) win.once('ready-to-show', () => show());
   });
 }

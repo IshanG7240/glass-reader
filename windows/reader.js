@@ -11,7 +11,7 @@
 //                                              glass-reader.cmd (same arguments as main.js)
 //
 // Usage: node windows/reader.js [--background | --toggle | --show | --hide | --quit |
-//                                --claude-picker | --queue FILE | --error=TEXT | FILE]
+//                                --claude-picker | --pick-list=FILE | --queue FILE | --error=TEXT | FILE]
 //        first start only: --toggle-key=Control+Alt+R --read-key=Control+Alt+C ('none' for none)
 
 const fs = require('node:fs');
@@ -60,6 +60,7 @@ function parseArgs(argv, cwd = process.cwd()) {
     else if (a === '--queue') out.action = 'queue';
     else if (a === '--background') out.action = 'background';
     else if (a === '--claude-picker') out.action = 'picker';
+    else if (a.startsWith('--pick-list=')) { out.action = 'pick-list'; out.list = a.slice(12); } // VS Code's choices (read-focused.js)
     else if (a === '--fetching') out.action = 'fetching';
     else if (a.startsWith('--note=')) out.note = a.slice(7); // "title\nwords" from the Claude hook
     else if (a.startsWith('--error=')) { out.action = 'error'; out.error = a.slice(8); }
@@ -153,15 +154,42 @@ function sessionList() {
   try { list = list.concat(codex.threadSummaries()); } catch (err) { debug('codex threads:', err.message); }
   return list;
 }
-// A picker entry: a Claude session id, or "codex:<thread id>".
-function docForEntry(id) {
-  return id.startsWith('codex:') ? codex.docForThread(id.slice(6)) : claude.docForSession(id);
+function showPicker(choices = null) {
+  if (!rendererReady) { pickerPending = choices || true; return; }
+  send('picker', choices || sessionList());
+  show({ skipInbox: true });
+}
+// A list from read-focused.js (VS Code's choices), in a file it wrote for us.
+function showPickList(file) {
+  let o = null;
+  try { o = JSON.parse(fs.readFileSync(file, 'utf8')); fs.rmSync(file, { force: true }); } catch { /* gone */ }
+  return o && Array.isArray(o.items) ? showPicker({ title: String(o.title || ''), items: o.items }) : showPicker();
+}
+// Opens one entry (a session, a thread, a VS Code file); returns an error message or null.
+async function openEntry(id) {
+  const r = await focus.openEntry(String(id));
+  if (r.error) return r.error;
+  inbox = null;
+  sendOpen(r.file);
+  return null;
 }
 
-function showPicker() {
-  if (!rendererReady) { pickerPending = true; return; }
-  send('picker', sessionList());
-  show({ skipInbox: true });
+// VS Code / Cursor: everything the focused window has open, to choose from. Several
+// windows share one process, so the window that has focus is asked which it is.
+async function readVSCode(table, name) {
+  const mine = focus.records().filter((r) => r.app === 'vscode').sort((a, b) => (b.t || 0) - (a.t || 0));
+  const rec = (await focus.choose(mine)).rec || mine[0];
+  const ch = rec ? await focus.vscodeChoices(rec, { table }) : null;
+  debug('vscode choices', ch ? ch.items.map((x) => `${x.kind}:${x.name}`).join(' | ') : 'none (older extension)');
+  if (!ch) { // its extension only reads the open file
+    const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'read-focused.js'), '--from', 'vscode', '--name', name], { stdio: 'ignore', windowsHide: true });
+    return child.on('error', (err) => debug('read-focused failed:', err.message));
+  }
+  if (!ch.items.length) return showPicker();
+  if (ch.items.length > 1) return showPicker({ title: ch.app, items: ch.items });
+  const err = await openEntry(ch.items[0].sessionId);
+  if (err) return cmd({ c: 'balloon', title: ch.app, text: err });
+  return show({ skipInbox: true });
 }
 
 // Apps that can say what they show: their window's program → [kind, name].
@@ -224,6 +252,10 @@ function readFocused(snap) {
     if (kind === 'browser' && !focus.records().some(can)) {
       return cmd({ c: 'balloon', title: `Glass Reader isn’t connected in ${name}`, text: 'Right-click its toolbar button, Options, then Connect. No button? Load the extension first (README).' });
     }
+    if (kind === 'vscode' && focus.records().some(can)) {
+      readVSCode(table, name).catch((err) => { debug('vscode failed:', err.message); showPicker(); });
+      return undefined;
+    }
     if (kind && focus.records().some(can)) {
       debug('read-focused', name);
       // Its own process: reading a page takes a moment, and it talks back over the pipe.
@@ -265,6 +297,7 @@ function handleArgs(argv, cwd) {
     return cmd({ c: 'balloon', title: 'Glass Reader', text: String(a.error).slice(0, 250) });
   }
   if (a.action === 'picker') return showPicker();
+  if (a.action === 'pick-list') return showPickList(a.list);
   if (a.action === 'fetching') {
     if (rendererReady && Date.now() - lastOpenAt > 5000) send('fetching');
     return show({ skipInbox: true });
@@ -293,13 +326,7 @@ async function onInvoke(ch, args) {
     case 'wallpaper': return wallUrl();
     case 'claude-sessions': return sessionList();
     case 'claude-open':
-      try {
-        const doc = docForEntry(String(args[0]));
-        if (!doc) return 'That session has no answers yet.';
-        inbox = null;
-        sendOpen(doc.file);
-        return null;
-      } catch (err) { return String(err.message || err); }
+      try { return await openEntry(args[0]); } catch (err) { return String(err.message || err); }
     default: return null;
   }
 }
@@ -327,7 +354,7 @@ function onPage(m, dropped = []) {
     case 'ready':
       rendererReady = true;
       if (queuedPath) { const p = queuedPath; queuedPath = null; sendOpen(p); }
-      if (pickerPending) { pickerPending = false; showPicker(); }
+      if (pickerPending) { const p = pickerPending; pickerPending = false; showPicker(p === true ? null : p); }
       return;
   }
 }
@@ -520,6 +547,7 @@ async function main() {
     if (a.action === 'queue') queue(a.file, a.note);
     else if (a.file) sendOpen(a.file);
     if (a.action === 'picker') showPicker();
+    else if (a.action === 'pick-list') showPickList(a.list);
     else if (!['background', 'queue'].includes(a.action)) show();
   };
   startHost();

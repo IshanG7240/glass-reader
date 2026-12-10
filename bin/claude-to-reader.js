@@ -389,7 +389,7 @@ function focusedSessionWin(table = winSnapshot()) {
 }
 
 const wordCount = (s) => (s.match(/\S+/g) || []).length;
-const WHERE = { cli: 'Terminal', 'claude-desktop': 'Desktop app', 'claude-vscode': 'VS Code', vscode: 'VS Code' };
+const WHERE = { cli: 'Terminal', 'claude-desktop': 'Claude desktop app', 'claude-vscode': 'VS Code', vscode: 'VS Code' };
 
 // Running sessions for the picker, most recently answered first.
 function sessionSummaries() {
@@ -414,7 +414,9 @@ function sessionSummaries() {
       sessionId: s.sessionId,
       name: displayName(transcript, s) || (s.cwd ? path.basename(s.cwd) : 'Claude session'),
       project: s.cwd ? path.basename(s.cwd) : '',
-      where: WHERE[s.entrypoint] || (s.entrypoint ? s.entrypoint.replace(/^claude-/, '') : ''),
+      // The picker labels each entry with what it is and where it runs.
+      kind: 'claude',
+      where: WHERE[s.entrypoint] || (s.entrypoint ? s.entrypoint.replace(/^claude-/, '') : 'Terminal'),
       status: s.status || '',
       at,
       prompt: last ? firstLine(last.prompt || last.trigger, 110) : '',

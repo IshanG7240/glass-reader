@@ -1097,19 +1097,34 @@ const ago = (t) => {
   const h = Math.round(m / 60);
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 };
-function showPicker(list) {
-  picker.list = list || [];
+// The list: running sessions and recent threads, or { title, items }: what one app's
+// window has open (VS Code: its files, Claude Code sessions, Codex threads).
+function showPicker(data) {
+  const titled = data && !Array.isArray(data);
+  picker.list = (titled ? data.items : data) || [];
   picker.sel = 0;
+  $('#picker-title').textContent = titled ? `Open in ${data.title || 'that window'}` : 'Claude Code and Codex';
   const box = $('#picker-list');
   box.innerHTML = '';
   if (!picker.list.length) box.innerHTML = '<p class="empty">No Claude Code sessions are running, and no Codex threads from the last few days.</p>';
   picker.list.forEach((s, i) => {
     const b = document.createElement('button');
-    b.className = 'sess' + (s.words ? '' : ' none');
-    const meta = [s.project !== s.name && s.project, s.where, s.status === 'busy' ? 'working…' : '', ago(s.at)].filter(Boolean).join(' · ');
+    const file = s.kind === 'file';
+    b.className = 'sess' + (s.words || file ? '' : ' none');
+    // Labels: what it is, where it's from, and its state; then plain details.
+    const kind = s.kind || (String(s.sessionId).startsWith('codex:') ? 'codex' : 'claude');
+    const what = file ? (s.preview ? 'Markdown preview' : 'File') : kind === 'codex' ? 'Codex' : 'Claude Code';
+    const tags = [
+      `<span class="tag k-${kind}">${esc(what)}</span>`,
+      s.where ? `<span class="tag from">${esc(s.where)}</span>` : '',
+      s.active ? '<span class="tag now">Showing now</span>' : s.open ? '<span class="tag state">Open in a tab</span>' : '',
+      s.unsaved ? '<span class="tag state">Unsaved</span>' : '',
+      s.status === 'busy' ? '<span class="tag state">Working…</span>' : '',
+    ].join('');
+    const meta = [s.project !== s.name && s.project, ago(s.at)].filter(Boolean).join(' · ');
     b.innerHTML = `<span class="num">${i < 9 ? i + 1 : ''}</span>
-      <span class="main"><span class="name">${esc(s.name)}</span><span class="meta">${esc(meta)}</span>
-      <span class="prompt">${s.prompt ? esc(s.prompt) : s.words ? (String(s.sessionId).startsWith('codex:') ? 'Codex’s answer' : 'Claude’s answer') : 'No answers yet'}</span></span>
+      <span class="main"><span class="name">${esc(s.name)}</span><span class="meta">${tags}${meta ? `<span>${esc(meta)}</span>` : ''}</span>
+      <span class="prompt">${s.prompt ? esc(s.prompt) : file ? '' : s.words ? (String(s.sessionId).startsWith('codex:') ? 'Codex’s answer' : 'Claude’s answer') : 'No answers yet'}</span></span>
       <span class="words">${s.words ? s.words.toLocaleString() + ' words' : ''}</span>`;
     b.onclick = () => pickSession(i);
     b.onmousemove = () => { if (picker.sel !== i) { picker.sel = i; markPicker(); } };
@@ -1128,10 +1143,11 @@ function closePicker() { $('#picker').hidden = true; }
 async function pickSession(i) {
   const s = picker.list[i];
   if (!s) return;
-  if (!s.words) return toast('That session has no answers yet.', true);
+  if (!s.words && s.kind !== 'file') return toast('That session has no answers yet.', true);
   closePicker();
+  if (s.kind === 'file') setFetching(true);
   const err = await api.openClaude(s.sessionId);
-  if (err) toast(err, true);
+  if (err) { setFetching(false); toast(err, true); }
 }
 async function openPicker() {
   if (!api) return;
