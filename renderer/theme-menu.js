@@ -1,6 +1,6 @@
 // The background picker: the Background button (or T) opens a small panel of swatches
-// above the control bar. Two rows: the see-through ones, and the ones made for the light
-// in your room, bright to dark. Pointing at a swatch shows the whole reader in it; a click
+// above the control bar. Three rows: the see-through ones, the ones made for the light
+// in your room (bright to dark), and solid colours. Pointing at a swatch shows the whole reader in it; a click
 // keeps it. On a touch screen a tap puts it on and the panel stays, so you can try
 // another; tap outside when you're done. Keys: ← → (or T / ⇧T) step through them, live;
 // Enter keeps, Esc goes back to what you had.
@@ -11,6 +11,7 @@
 const ROWS = [
   { label: 'See-through', themes: ['glass', 'clear', 'frost', 'studio'] },
   { label: 'For the room', scale: true, themes: ['daylight', 'paper', 'lamp', 'dusk', 'night', 'lightsout'] },
+  { label: 'Colour', themes: ['sand', 'mint', 'rose', 'ocean', 'forest', 'plum'] },
 ];
 
 const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

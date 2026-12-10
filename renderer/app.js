@@ -22,6 +22,7 @@ const FONTS = {
 const THEMES = {
   glass: 'Glass', studio: 'Studio', frost: 'Frost', clear: 'Clear',
   daylight: 'Daylight', paper: 'Paper', lamp: 'Lamp', dusk: 'Dusk', night: 'Night', lightsout: 'Lights out',
+  ocean: 'Ocean', forest: 'Forest', plum: 'Plum', sand: 'Sand', mint: 'Mint', rose: 'Rose',
 };
 // The room each one is made for, shown when you switch (see the notes in styles.css).
 const THEME_ROOM = {
@@ -33,8 +34,11 @@ const THEME_ABOUT = {
   glass: api?.inPage ? 'the page behind, blurred' : 'your desktop behind, blurred',
   clear: 'see-through, darkened', frost: 'see-through, light',
   studio: 'a spotlit dark stage; text fades at the edges',
+  ocean: 'deep navy, aqua accents', forest: 'deep green, sage accents', plum: 'aubergine, rose accents',
+  sand: 'warm sand, teal accents', mint: 'pale mint, green ink', rose: 'blush page, burgundy accents',
 };
-const FULL = 160; // measure value meaning "use the full screen width"
+const FULL = 1000; // measure value meaning "use the full screen width"
+const MAX_MEASURE = 240; // widest set width; zoomed-out text fits a lot per line
 const DEFAULTS = { mode: 'column', font: 'sans', size: 20, measure: 76, leadAdj: 0, theme: 'studio', align: 'left', para: 'space', wpm: 240, hud: false };
 
 // Settings and notes are yours everywhere, not per page: where the reader runs inside web
@@ -50,6 +54,9 @@ const store = {
   },
 };
 const S = { ...DEFAULTS, ...store.get('gr:settings', {}) };
+// "Full" used to be stored as 160 (the old widest set width was 120).
+if (S.measure === 160 && !S.measure2) S.measure = FULL;
+S.measure2 = true;
 const saveSettings = () => store.set('gr:settings', S);
 
 // back / fwd: the documents before and after this one (⌫ and ⇧⌫, like a browser's).
@@ -60,9 +67,10 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---------- typography: line height follows size and width ----------
 
+// Characters per line as shown: the set width, or what fits on screen if that's less.
 function charsPerLine() {
-  if (S.measure < FULL) return S.measure;
-  return Math.round((innerWidth - 96) / (S.size * 0.5));
+  const fits = Math.round((innerWidth - 96) / (S.size * 0.5));
+  return S.measure < FULL ? Math.min(S.measure, fits) : fits;
 }
 function autoLead() {
   const cpl = Math.min(charsPerLine(), 140);
@@ -162,7 +170,7 @@ function diagramHTML(b) {
 
 // ---------- Mermaid diagrams (drawn in the reader's own colours) ----------
 
-const DARK_THEMES = new Set(['glass', 'studio', 'clear', 'night', 'dusk', 'lightsout']);
+const DARK_THEMES = new Set(['glass', 'studio', 'clear', 'night', 'dusk', 'lightsout', 'ocean', 'forest', 'plum']);
 const isDark = () => DARK_THEMES.has(S.theme);
 let mermaidP = null;
 async function renderDiagrams(doc) {
@@ -834,7 +842,7 @@ function change(fn, msg, relayout = true) {
 }
 const cycle = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 const leadMsg = () => `Line height ${autoLead().toFixed(2)}${S.leadAdj ? ` (auto ${S.leadAdj > 0 ? '+' : ''}${S.leadAdj.toFixed(2)})` : ' (auto)'}`;
-const measureMsg = () => (S.measure >= FULL ? 'Full width' : `~${S.measure} characters per line${S.measure < 45 ? ' · short' : S.measure > 90 ? ' · long lines' : ''}`) + ` · line height ${autoLead().toFixed(2)}`;
+const measureMsg = () => (S.measure >= FULL ? 'Full width' : `~${S.measure} characters per line${S.measure < 45 ? ' · short' : S.measure > 90 ? ' · long lines' : ''}${S.measure * chPx() > innerWidth - 96 ? ' · wider than the screen at this size' : ''}`) + ` · line height ${autoLead().toFixed(2)}`;
 function changeWpm(d) {
   S.wpm = clamp(S.wpm + d, 80, 900);
   saveSettings();
@@ -846,8 +854,9 @@ function changeWpm(d) {
 const ACT = {
   'size-': () => change(() => { S.size = clamp(S.size - 1, 12, 48); }, () => `Text ${S.size}px · line height ${autoLead().toFixed(2)}`),
   'size+': () => change(() => { S.size = clamp(S.size + 1, 12, 48); }, () => `Text ${S.size}px · line height ${autoLead().toFixed(2)}`),
-  'measure-': () => change(() => { S.measure = S.measure >= FULL ? 120 : clamp(S.measure - 4, 36, 120); }, measureMsg),
-  'measure+': () => change(() => { S.measure = S.measure >= 120 ? FULL : clamp(S.measure + 4, 36, 120); }, measureMsg),
+  // Steps of 4 up to 120 characters, then 8 up to 240, then Full.
+  'measure-': () => change(() => { S.measure = S.measure >= FULL ? MAX_MEASURE : clamp(S.measure - (S.measure > 120 ? 8 : 4), 36, MAX_MEASURE); }, measureMsg),
+  'measure+': () => change(() => { S.measure = S.measure >= MAX_MEASURE ? FULL : clamp(S.measure + (S.measure >= 120 ? 8 : 4), 36, MAX_MEASURE); }, measureMsg),
   'lead-': () => change(() => { S.leadAdj = clamp(+(S.leadAdj - 0.05).toFixed(2), -0.5, 0.7); }, leadMsg),
   'lead+': () => change(() => { S.leadAdj = clamp(+(S.leadAdj + 0.05).toFixed(2), -0.5, 0.7); }, leadMsg),
   font: () => change(() => { S.font = cycle(Object.keys(FONTS), S.font); }, () => FONTS[S.font][1]),

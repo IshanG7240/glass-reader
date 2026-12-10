@@ -193,6 +193,106 @@ body[data-theme="lightsout"] {
 body[data-theme="lightsout"] .doc figure img:not(.ink),
 body[data-theme="lightsout"] .chunk img:not(.ink) { filter: brightness(0.7); }
 
+/* ---------- colour themes ----------
+   Solid pages in one hue each, three dark and three light. Text keeps at least ~10:1
+   against its page; accents (links, markers, code) are tuned to stay legible on it. */
+body[data-theme="ocean"] {
+  --fg: rgba(224, 236, 242, 0.9);
+  --fg-dim: rgba(224, 236, 242, 0.55);
+  --fg-faint: rgba(224, 236, 242, 0.28);
+  --fg-strong: #f2fbff;
+  --accent: #6fd3e0;
+  --mark: #5cc6d6;
+  --code-tint: #8ab4ff;
+  --panel: rgba(180, 230, 255, 0.06);
+  --panel-line: rgba(180, 230, 255, 0.11);
+  --tint: radial-gradient(ellipse 90% 70% at 50% 0%, rgba(40, 110, 140, 0.22), transparent 70%);
+  --body-bg: #0d1b26;
+  --hud-bg: rgba(16, 34, 46, 0.88);
+  --grain: 0.04;
+  --sel: rgba(111, 211, 224, 0.24);
+}
+body[data-theme="forest"] {
+  --fg: rgba(223, 232, 218, 0.9);
+  --fg-dim: rgba(223, 232, 218, 0.55);
+  --fg-faint: rgba(223, 232, 218, 0.28);
+  --fg-strong: #f3f8ef;
+  --accent: #9fcf86;
+  --mark: #a9c98a;
+  --code-tint: #d6b878;
+  --panel: rgba(200, 240, 200, 0.055);
+  --panel-line: rgba(200, 240, 200, 0.10);
+  --tint: radial-gradient(ellipse 90% 70% at 50% 0%, rgba(60, 110, 70, 0.20), transparent 70%);
+  --body-bg: #121c16;
+  --hud-bg: rgba(24, 38, 30, 0.88);
+  --grain: 0.04;
+  --sel: rgba(159, 207, 134, 0.22);
+}
+body[data-theme="plum"] {
+  --fg: rgba(238, 226, 236, 0.9);
+  --fg-dim: rgba(238, 226, 236, 0.55);
+  --fg-faint: rgba(238, 226, 236, 0.28);
+  --fg-strong: #fbf3f8;
+  --accent: #f0a3c4;
+  --mark: #e99bbd;
+  --code-tint: #b7a6ff;
+  --panel: rgba(255, 210, 240, 0.055);
+  --panel-line: rgba(255, 210, 240, 0.10);
+  --tint: radial-gradient(ellipse 90% 70% at 50% 0%, rgba(120, 50, 100, 0.22), transparent 70%);
+  --body-bg: #1d1420;
+  --hud-bg: rgba(40, 28, 44, 0.88);
+  --grain: 0.04;
+  --sel: rgba(240, 163, 196, 0.22);
+}
+body[data-theme="sand"] {
+  --fg: rgba(44, 38, 30, 0.93);
+  --fg-dim: rgba(44, 38, 30, 0.68);
+  --fg-faint: rgba(44, 38, 30, 0.3);
+  --fg-strong: #1e1912;
+  --accent: #155e5e;
+  --mark: #155e5e;
+  --code-tint: #8a4f1f;
+  --panel: rgba(80, 60, 20, 0.06);
+  --panel-line: rgba(80, 60, 20, 0.13);
+  --tint: none;
+  --body-bg: #ece3d0;
+  --hud-bg: rgba(246, 240, 228, 0.9);
+  --grain: 0.05;
+  --sel: rgba(21, 94, 94, 0.18);
+}
+body[data-theme="mint"] {
+  --fg: rgba(22, 40, 32, 0.93);
+  --fg-dim: rgba(22, 40, 32, 0.68);
+  --fg-faint: rgba(22, 40, 32, 0.3);
+  --fg-strong: #0d1f17;
+  --accent: #176640;
+  --mark: #24865a;
+  --code-tint: #2a5f9e;
+  --panel: rgba(20, 80, 50, 0.06);
+  --panel-line: rgba(20, 80, 50, 0.13);
+  --tint: none;
+  --body-bg: #e3f0e8;
+  --hud-bg: rgba(240, 248, 243, 0.9);
+  --grain: 0.05;
+  --sel: rgba(29, 122, 78, 0.18);
+}
+body[data-theme="rose"] {
+  --fg: rgba(52, 28, 34, 0.93);
+  --fg-dim: rgba(52, 28, 34, 0.68);
+  --fg-faint: rgba(52, 28, 34, 0.3);
+  --fg-strong: #2a1016;
+  --accent: #a3324f;
+  --mark: #b23a59;
+  --code-tint: #5b4fa8;
+  --panel: rgba(110, 30, 50, 0.055);
+  --panel-line: rgba(110, 30, 50, 0.12);
+  --tint: none;
+  --body-bg: #f6e6e6;
+  --hud-bg: rgba(252, 242, 242, 0.9);
+  --grain: 0.05;
+  --sel: rgba(163, 50, 79, 0.17);
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
@@ -242,7 +342,13 @@ body[data-theme="paper"] #bg,
 body[data-theme="daylight"] #bg,
 body[data-theme="lamp"] #bg,
 body[data-theme="dusk"] #bg,
-body[data-theme="lightsout"] #bg { display: none; }
+body[data-theme="lightsout"] #bg,
+body[data-theme="ocean"] #bg,
+body[data-theme="forest"] #bg,
+body[data-theme="plum"] #bg,
+body[data-theme="sand"] #bg,
+body[data-theme="mint"] #bg,
+body[data-theme="rose"] #bg { display: none; }
 
 #progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 5; }
 #progress i { display: block; height: 100%; width: 0; background: var(--accent); opacity: 0.7; transition: width 0.3s ease; }
@@ -732,6 +838,12 @@ body.fetching #stage, body.fetching #hud, body.fetching #welcome { visibility: h
 .tm-chip[data-t="dusk"] { background: #222120; color: rgba(236, 230, 219, 0.88); }
 .tm-chip[data-t="night"] { background: #101113; color: rgba(226, 221, 211, 0.92); }
 .tm-chip[data-t="lightsout"] { background: #0e0d0d; color: #a39d93; }
+.tm-chip[data-t="ocean"] { background: #0d1b26; color: #6fd3e0; }
+.tm-chip[data-t="forest"] { background: #121c16; color: #9fcf86; }
+.tm-chip[data-t="plum"] { background: #1d1420; color: #f0a3c4; }
+.tm-chip[data-t="sand"] { background: #ece3d0; color: #155e5e; }
+.tm-chip[data-t="mint"] { background: #e3f0e8; color: #176640; }
+.tm-chip[data-t="rose"] { background: #f6e6e6; color: #a3324f; }
 @media (pointer: coarse) { .tm-chip { height: 48px; } }
 
 /* Chat conversations: each prompt is a card ("You", then what you asked) above its answer.
