@@ -13,12 +13,26 @@ const { fileURLToPath } = require('node:url');
 const claude = require('./bin/claude-to-reader.js');
 const codex = require('./bin/codex-to-reader.js');
 // The picker: Claude Code sessions, then recent Codex threads (ids "codex:<thread>").
-const sessionList = () => {
+// The picker's two lists. Open now: Claude Code sessions that are running and Codex
+// threads a Codex is working in (its lock is held). History: the ones that ended.
+function sessionList() {
   let list = [];
   try { list = claude.sessionSummaries(); } catch (err) { console.warn('sessions:', err.message); }
-  try { list = list.concat(codex.threadSummaries()); } catch (err) { console.warn('codex threads:', err.message); }
+  try {
+    const live = new Set(codex.liveCodexThreads());
+    list = list.concat(codex.threadSummaries({ days: 30, max: 40 }).filter((x) => live.has(x.sessionId.slice(6))));
+  } catch (err) { console.warn('codex threads:', err.message); }
   return list;
-};
+}
+function historyList() {
+  let list = [];
+  try { list = claude.historySummaries(); } catch (err) { console.warn('history:', err.message); }
+  try {
+    const live = new Set(codex.liveCodexThreads());
+    list = list.concat(codex.threadSummaries({ days: 14, max: 20 }).filter((x) => !live.has(x.sessionId.slice(6))));
+  } catch (err) { console.warn('codex history:', err.message); }
+  return list.sort((a, b) => b.at - a.at);
+}
 const shared = require('./bin/shared-store.js');
 
 const ROOT = __dirname;
@@ -285,6 +299,7 @@ ipcMain.handle('wallpaper', () => (wallpaper ? 'app://local/__wallpaper' : null)
 ipcMain.on('hide', hide);
 ipcMain.on('open-inbox', () => { if (inbox) { const p = inbox; inbox = null; sendOpen(p); } });
 ipcMain.handle('claude-sessions', () => sessionList());
+ipcMain.handle('claude-history', () => historyList());
 ipcMain.handle('claude-open', async (_e, id) => {
   try {
     const r = await require('./bin/read-focused.js').openEntry(String(id));

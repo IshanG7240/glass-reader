@@ -275,11 +275,14 @@ async function vscodeChoices(rec, { table } = {}) {
     try {
       const tabsOf = shown('codex');
       const byThread = new Map(tabs.filter((t) => t.kind === 'codex' && t.thread).map((t) => ['codex:' + t.thread, t]));
+      const live = new Set(codex.liveCodexThreads());
       threads = codex.threadSummaries({ days: 14, max: 8, keep: (m, w) => w === 'VS Code' && m.cwd && folders.some((d) => inFolder(m.cwd, d)) })
         .map((x) => {
           const t = byThread.get(x.sessionId) || tabsOf.get(norm(x.name));
           return { ...x, kind: 'codex', active: !!t?.active, open: !!t, last: x.at || 0, where: `${app} · panel` };
-        });
+        })
+        // Only open ones: in a tab, or one Codex is working in now (past ones: History).
+        .filter((x) => x.open || live.has(x.sessionId.slice(6)));
     } catch { /* none */ }
   }
 

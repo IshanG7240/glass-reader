@@ -1097,7 +1097,15 @@ function showWelcome() {
 
 // ---------- Claude session picker ----------
 
-const picker = { list: [], sel: 0 };
+// Two tabs: Open now (what's running, or what one window has open) and History (the
+// sessions and threads that ended), fetched when you first switch to it.
+const picker = { list: [], open: [], history: null, tab: 'open', title: '', sel: 0 };
+// Small marks for what each entry is (simple shapes, drawn in the theme's colours).
+const MARKS = {
+  file: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.2L12.5 5v9.5H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.7V5.3h3.4M6 8.5h4.5M6 11h4.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  claude: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v13M1.5 8h13M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  codex: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.3l5.8 3.35v6.7L8 14.7l-5.8-3.35v-6.7z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 6.3L7.8 8 6 9.7M8.6 10h1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
 const ago = (t) => {
   const m = Math.round((Date.now() - t) / 60000);
   if (!t) return '';
@@ -1106,43 +1114,70 @@ const ago = (t) => {
   const h = Math.round(m / 60);
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 };
-// The list: running sessions and recent threads, or { title, items }: what one app's
-// window has open (VS Code: its files, Claude Code sessions, Codex threads).
+// The list: running sessions and threads, or { title, items }: what one app's window
+// has open (VS Code: its files, Claude Code sessions, Codex threads).
 function showPicker(data) {
   const titled = data && !Array.isArray(data);
-  picker.list = (titled ? data.items : data) || [];
+  picker.open = (titled ? data.items : data) || [];
+  picker.title = titled ? `Open in ${data.title || 'that window'}` : 'Claude Code and Codex';
+  picker.history = null;
+  drawPicker('open');
+}
+async function drawPicker(tab) {
+  picker.tab = tab;
+  if (tab === 'history' && !picker.history) picker.history = (await api?.claudeHistory?.()) || [];
+  picker.list = tab === 'history' ? picker.history : picker.open;
   picker.sel = 0;
-  $('#picker-title').textContent = titled ? `Open in ${data.title || 'that window'}` : 'Claude Code and Codex';
+  $('#picker-title').textContent = tab === 'history' ? 'History' : picker.title;
+  for (const b of document.querySelectorAll('#picker-tabs button')) {
+    b.classList.toggle('on', b.dataset.tab === tab);
+    b.setAttribute('aria-selected', b.dataset.tab === tab);
+  }
+  // Grouped by app (VS Code, Terminal, the ChatGPT app…), then by what each is: files,
+  // Claude Code, Codex. The app holding what you're looking at comes first, then the
+  // most recently used. picker.list follows the order shown, so 1–9 and ↑↓ match it.
+  const KIND_ORDER = { file: 0, claude: 1, codex: 2 };
+  const kindOf = (s) => s.kind || (String(s.sessionId).startsWith('codex:') ? 'codex' : 'claude');
+  const groups = new Map();
+  for (const s of picker.list) {
+    const [app, ...rest] = String(s.where || 'Other').split(' · ');
+    if (!groups.has(app)) groups.set(app, []);
+    groups.get(app).push({ s, place: rest.join(' · ') });
+  }
+  const rank = (g) => [g.some((x) => x.s.active) ? 1 : 0, Math.max(0, ...g.map((x) => x.s.at || 0))];
+  const ordered = [...groups].sort(([, a], [, b]) => { const [x1, y1] = rank(a), [x2, y2] = rank(b); return x2 - x1 || y2 - y1; });
+  for (const [, g] of ordered) g.sort((a, b) => (b.s.active - a.s.active) || KIND_ORDER[kindOf(a.s)] - KIND_ORDER[kindOf(b.s)] || (b.s.at || 0) - (a.s.at || 0));
+  picker.list = ordered.flatMap(([, g]) => g.map((x) => x.s));
+
   const box = $('#picker-list');
   box.innerHTML = '';
-  if (!picker.list.length) box.innerHTML = '<p class="empty">No Claude Code sessions are running, and no Codex threads from the last few days.</p>';
-  picker.list.forEach((s, i) => {
-    const b = document.createElement('button');
-    const file = s.kind === 'file';
-    b.className = 'sess' + (s.words || file ? '' : ' none');
-    // Labels: what it is, where it's from, and its state; then plain details.
-    const kind = s.kind || (String(s.sessionId).startsWith('codex:') ? 'codex' : 'claude');
-    const what = file ? (s.preview ? 'Markdown preview' : 'File') : kind === 'codex' ? 'Codex' : 'Claude Code';
-    const tags = [
-      `<span class="tag k-${kind}">${esc(what)}</span>`,
-      s.where ? `<span class="tag from">${esc(s.where)}</span>` : '',
-      s.active ? '<span class="tag now">Showing now</span>' : s.open ? '<span class="tag state">Open in a tab</span>' : '',
-      s.unsaved ? '<span class="tag state">Unsaved</span>' : '',
-      s.status === 'busy' ? '<span class="tag state">Working…</span>' : '',
-    ].join('');
-    const meta = [s.project !== s.name && s.project, ago(s.at)].filter(Boolean).join(' · ');
-    b.innerHTML = `<span class="num">${i < 9 ? i + 1 : ''}</span>
-      <span class="main"><span class="name">${esc(s.name)}</span><span class="meta">${tags}${meta ? `<span>${esc(meta)}</span>` : ''}</span>
-      <span class="prompt">${s.prompt ? esc(s.prompt) : file ? '' : s.words ? (String(s.sessionId).startsWith('codex:') ? 'Codex’s answer' : 'Claude’s answer') : 'No answers yet'}</span></span>
-      <span class="words">${s.words ? s.words.toLocaleString() + ' words' : ''}</span>`;
-    b.onclick = () => pickSession(i);
-    b.onmousemove = () => { if (picker.sel !== i) { picker.sel = i; markPicker(); } };
-    box.append(b);
-  });
+  if (!picker.list.length) {
+    box.innerHTML = `<p class="empty">${tab === 'history' ? 'Nothing from the last two weeks.' : 'Nothing is open: no Claude Code session is running and no Codex is working. History has the ones that ended.'}</p>`;
+  }
+  let i = 0;
+  for (const [app, g] of ordered) {
+    for (const { s, place } of g) {
+      const n = i++;
+      const kind = kindOf(s), file = kind === 'file';
+      const what = file ? (s.preview ? 'Markdown preview' : 'File') : kind === 'codex' ? 'Codex' : 'Claude Code';
+      const state = s.active ? 'Showing now' : s.status === 'busy' ? 'Working…' : s.unsaved ? 'Unsaved' : s.open ? 'Open in a tab' : '';
+      // The mark says what it is; the line starts with where it's from, highlighted.
+      const rest = [place, s.preview ? 'Markdown preview' : '', s.project !== s.name && s.project, s.unsaved && s.active ? 'unsaved' : '', ago(s.at), s.words ? `${s.words.toLocaleString()} words` : ''].filter(Boolean).join(' · ');
+      const b = document.createElement('button');
+      b.className = 'sess' + (s.words || file ? '' : ' none');
+      b.innerHTML = `<span class="kmark k-${kind}" title="${esc(what)}">${MARKS[kind] || MARKS.claude}<em>${n < 9 ? n + 1 : ''}</em></span>
+        <span class="main"><span class="top"><span class="name">${esc(s.name)}</span>${state ? `<span class="state${s.active ? ' now' : ''}">${esc(state)}</span>` : ''}</span>
+        <span class="meta"><b class="src">${esc(app)}</b>${rest ? ` ${place ? '' : '· '}${esc(rest)}` : ''}</span>
+        <span class="prompt">${s.prompt ? esc(s.prompt) : file ? '' : s.words ? (kind === 'codex' ? 'Codex’s answer' : 'Claude’s answer') : 'No answers yet'}</span></span>`;
+      b.onclick = () => pickSession(n);
+      b.onmousemove = () => { if (picker.sel !== n) { picker.sel = n; markPicker(); } };
+      box.append(b);
+    }
+  }
   $('#picker').hidden = false;
   markPicker();
-  console.debug(`picker: ${picker.list.length} sessions: ${picker.list.map((x) => x.name).join(' | ')}`);
 }
+for (const b of document.querySelectorAll('#picker-tabs button')) b.onclick = () => drawPicker(b.dataset.tab);
 function markPicker() {
   [...document.querySelectorAll('#picker-list .sess')].forEach((b, i) => b.classList.toggle('sel', i === picker.sel));
   document.querySelectorAll('#picker-list .sess')[picker.sel]?.scrollIntoView({ block: 'nearest' });
@@ -1166,7 +1201,8 @@ function pickerKey(e) {
   const k = e.key;
   const n = picker.list.length;
   if (k === 'Escape' || k === 'c' || k === 'C') { closePicker(); if (!st.doc && k === 'Escape') ACT.hide(); return; }
-  if (k === 'ArrowDown' || k === 'j' || k === 'Tab') { picker.sel = (picker.sel + 1) % Math.max(1, n); markPicker(); }
+  if (k === 'ArrowRight' || k === 'ArrowLeft' || k === 'h' || k === 'H') drawPicker(k === 'ArrowLeft' ? 'open' : k === 'ArrowRight' ? 'history' : picker.tab === 'open' ? 'history' : 'open');
+  else if (k === 'ArrowDown' || k === 'j' || k === 'Tab') { picker.sel = (picker.sel + 1) % Math.max(1, n); markPicker(); }
   else if (k === 'ArrowUp' || k === 'k') { picker.sel = (picker.sel - 1 + n) % Math.max(1, n); markPicker(); }
   else if (k === 'Enter') pickSession(picker.sel);
   else if (/^[1-9]$/.test(k)) pickSession(+k - 1);
