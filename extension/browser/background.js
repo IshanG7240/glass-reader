@@ -714,6 +714,15 @@ async function extract() {
     if (DROP.test(lo) || lo === 'divider') return '';
     return kids() || escH(typeof a.value === 'string' ? a.value : typeof a.label === 'string' ? a.label : '');
   };
+  // A <WritingBlock> (a draft ChatGPT wrote for you to copy: a prompt, an email) is
+  // Markdown of its own: kept as Markdown, its common indent removed, in a section of its
+  // own (<div class="gr-writing">) so the reader draws its headings and lists as such.
+  const rawText = (n) => (n.t === 'text' ? n.v : (n.kids || []).map(rawText).join(''));
+  const writingMd = (v) => {
+    const L = String(v || '').replace(/\r/g, '').replace(/^\s*\n|\s+$/g, '').split('\n');
+    const ind = Math.min(...L.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)[0].length));
+    return Number.isFinite(ind) ? L.map((l) => l.slice(ind)).join('\n').trim() : '';
+  };
   const uiText = (v) => v.replace(/^[ \t]+/gm, '').replace(/\n{3,}/g, '\n\n').trim();
   const uiHtml = (n, root = false, ctx = {}) => {
     if (n.t === 'text') { const t = uiText(n.v); return t ? `\n\n${t}\n\n` : ''; }
@@ -756,7 +765,7 @@ async function extract() {
     if (/^(list-item|li|step)$/.test(lo)) { const k = n.kids.map(uiInline).join('').trim(); return k ? `\n- ${k}\n` : ''; }
     if (lo === 'img' && /^https?:/.test(a.src || '')) return para(`![${(a.alt || '').replace(/[[\]]/g, '')}](${a.src})`);
     if (PICTURE.test(n.name)) return pictures(`${n.attrs} ${n.kids.map((k) => (k.t === 'text' ? k.v : '')).join('')}`, ctx, n.raw);
-    if (lo === 'writingblock') return '\n\n' + n.kids.map(uiInline).join('').trim().split('\n').map((l) => '> ' + l.trim()).join('\n') + '\n\n';
+    if (lo === 'writingblock') { const t = writingMd(n.kids.map(rawText).join('')); return t ? div('writing', t) : ''; }
     if (DROP.test(lo) && lo !== 'icon' && !(lo === 'button' && /^https?:/.test(a.href || ''))) return '';
     return para(uiInline(n));
   };
@@ -960,7 +969,7 @@ async function extract() {
       // A card, a row, a grid, a poll: drawn as it was (an island of HTML the reader keeps
       // whole), unless it holds so much prose that it reads better as plain paragraphs.
       if (ISLAND.test(lo) && !ctx.flat && plain(n).replace(/\u0001\d+\u0002/g, ' x ').trim().length < 2400) return '\n\n' + uiHtml(n, true, ctx) + '\n\n';
-      if (lo === 'writingblock') return '\n\n' + kids().trim().split('\n').map((l) => '> ' + l.trim()).join('\n') + '\n\n';
+      if (lo === 'writingblock') { const t = writingMd(n.kids.map((k) => (k.t === 'text' ? k.v : render(k, depth + 1))).join('')); return t ? `\n\n<div class="gr-writing">\n\n${t}\n\n</div>\n\n` : ''; }
       if (DROP.test(lo)) return '';
       if (lo === 'title' || lo === 'heading') return `\n\n**${kids().trim()}**\n\n`;
       if (lo === 'badge' || lo === 'tag' || lo === 'chip') { const k = kids().trim(); return k && !k.includes('\u0003') ? ` \`${k}\` ` : ''; }

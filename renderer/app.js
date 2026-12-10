@@ -124,6 +124,7 @@ function blockHTML(b, i) {
   if (b.anchor?.startsWith('gr-turn')) cls.push('turn'); // a prompt in a Claude conversation
   if (b.anchor?.startsWith('gr-turn') && b.anchor.endsWith('-auto')) cls.push('auto'); // …or an update nobody prompted
   if (b.hasPrompt) cls.push('has-prompt'); // …whose full text follows as a quote (see tidyTurns)
+  if (b.labelOnly) cls.push('label-only'); // …which holds its first line too
   if (b.pq) cls.push('pq', 'pq-' + b.pq);
   if (b.meta) cls.push('meta');
   if (b.change) cls.push('chg-' + b.change); // removed / added, in a rendered diff
@@ -134,6 +135,7 @@ function blockHTML(b, i) {
   switch (b.type) {
     case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6': {
       // "2. The Magic Number" / "Step 3:" — the number gets its own colour.
+      if (b.labelOnly) return `<${b.type} ${attrs()}><span class="th">${b.html}</span></${b.type}>`;
       const html = b.anchor ? b.html : b.html.replace(/^((?:\d+(?:\.\d+)*|[IVX]+|[A-Z])[.):]|(?:Step|Part|Module|Chapter|Phase|Week|Day) \d+[.:]?)\s+(?=\S)/, '<span class="hn">$1</span> ');
       return `<${b.type} ${attrs()}>${html}</${b.type}>`;
     }
@@ -216,9 +218,10 @@ async function renderDiagrams(doc) {
 }
 
 // Chat prompts: the quoted full prompt under each "You" heading becomes part of one
-// prompt card. Copies that only repeat the prompt are dropped (Gemini's page holds each
-// prompt twice: once whole, once line by line), and the "21:07 · 1,571 words" line
-// under it is marked as metadata.
+// prompt card: everything from that one quote (lists, code, tables, pictures). Copies
+// that only repeat the prompt are dropped (Gemini's page holds each prompt twice: once
+// whole, once line by line), and the "21:07 · 1,571 words" line under it is marked as
+// metadata.
 function tidyTurns(doc) {
   const flat = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const out = [];
@@ -229,22 +232,27 @@ function tidyTurns(doc) {
     if (!b.anchor?.startsWith('gr-turn')) continue;
     let j = i + 1;
     const qs = [];
-    while (bs[j]?.type === 'quote' || bs[j]?.type === 'code' && bs[j].quote) qs.push(bs[j++]); // code in a prompt stays in its card
+    const g = bs[j]?.quote;
+    while (g && bs[j]?.quote === g) qs.push(bs[j++]);
     // Drop a paragraph that is just the paragraphs after it run together, and repeats.
     for (let k = 0; k < qs.length; k++) {
       const rest = flat(qs.slice(k + 1).map((q) => q.text).join(' '));
       if (rest && flat(qs[k].text) === rest) { qs.splice(k, 1); k--; }
     }
     for (let k = 1; k < qs.length; k++) if (qs[k].type === 'quote' && flat(qs[k].text) === flat(qs[k - 1].text)) qs.splice(k--, 1);
-    // The heading is the prompt's first line; the card shows it once, then the rest.
-    if (qs[0]?.html?.startsWith(b.html) && flat(qs[0].text).length > flat(b.text).length) {
+    // The heading is the prompt's first line; the card shows it once, then the rest. When
+    // the quote holds the first line too (a long one, cut short in the heading with "…",
+    // or one with formatting), the quote is the prompt and the heading only labels it.
+    const lead = (s) => flat(s).replace(/^([-•◦▪☐☑]|\d+[.)])\s+/, '');
+    const head = flat(b.text).replace(/\s*…$/, '');
+    if (qs[0]?.type === 'quote' && qs[0].html?.startsWith(b.html) && flat(qs[0].text).length > flat(b.text).length) {
       qs[0].html = qs[0].html.slice(b.html.length).replace(/^(\s|<br>)+/, '');
       qs[0].text = qs[0].text.trim().slice(b.text.trim().length).trim();
-    }
+    } else if (head && qs[0] && lead(qs[0].text).startsWith(head)) b.labelOnly = true;
     const all = flat(qs.map((q) => q.text).join(' '));
     const keep = all && all !== flat(b.text) ? qs : [];
     keep.forEach((q, k) => { q.pq = k === keep.length - 1 ? 'end' : 'mid'; out.push(q); });
-    if (keep.length) b.hasPrompt = true;
+    if (keep.length) b.hasPrompt = true; else b.labelOnly = false;
     i = j - 1;
     const m = bs[j];
     if (m?.type === 'p' && /^<em>[^<]*<\/em>$/.test(m.html || '') && /(\bwords|\d:\d\d)$/.test(flat(m.text))) m.meta = true;
@@ -253,9 +261,122 @@ function tidyTurns(doc) {
 }
 
 function buildDoc() {
-  const doc = st.doc;
-  st.html = doc.blocks.map(blockHTML).join('');
-  st.chunks = makeChunks(doc.blocks);
+  st.html = docHTML(st.doc.blocks);
+  st.chunks = makeChunks(st.doc.blocks);
+  drawRail();
+}
+
+// ---------- prompt rail ----------
+// A short line per stop down the right edge (the current one in the accent colour):
+// in a chat (ChatGPT, Claude, Gemini, Claude Code, Codex) each of your prompts, in any
+// other document its sections. Hovering one shows how it starts; clicking goes there.
+const rail = $('#turns');
+function railStops(bs) {
+  const turns = bs.flatMap((b, i) => (b.anchor?.startsWith('gr-turn') ? [i] : []));
+  if (turns.length) return { chat: true, list: turns };
+  // Sections: the top two heading levels the document uses (just the top one when that
+  // makes too many lines), not counting a lone title at the very start.
+  let hs = bs.flatMap((b, i) => (/^h[1-3]$/.test(b.type) ? [i] : []));
+  if (hs.length && bs[hs[0]].type === 'h1' && hs.filter((i) => bs[i].type === 'h1').length === 1) hs = hs.slice(1);
+  const levels = [...new Set(hs.map((i) => +bs[i].type[1]))].sort();
+  let list = hs.filter((i) => levels.slice(0, 2).includes(+bs[i].type[1]));
+  if (list.length > 60) list = hs.filter((i) => +bs[i].type[1] === levels[0]);
+  return { chat: false, list: list.length > 60 ? [] : list };
+}
+function drawRail() {
+  const bs = st.doc?.blocks || [];
+  const { chat, list } = railStops(bs);
+  st.turns = list;
+  st.railChat = chat;
+  rail.hidden = st.turns.length < 2;
+  if (rail.hidden) return void rail.replaceChildren();
+  const gap = Math.max(2, Math.min(9, Math.floor(innerHeight * 0.6 / st.turns.length) - 8));
+  rail.setAttribute('aria-label', st.railChat ? 'Your prompts' : 'Sections');
+  rail.innerHTML = `<div class="ticks" style="--g:${gap}px">${st.turns.map((_, k) =>
+    `<button type="button" class="tick" data-turn="${k}" aria-label="Prompt ${k + 1}"><i></i></button>`).join('')}</div>`
+    + '<div class="tip" aria-hidden="true"><span class="tip-n"></span><div class="tip-h"></div><div class="tip-t"></div></div>';
+  markRail();
+}
+// The start of a prompt: its heading, then its card's text (or the card alone when the
+// heading only labels it).
+function turnHint(i) {
+  const bs = st.doc.blocks;
+  if (!st.railChat) { // a section: its heading, then how it begins
+    let t = '';
+    for (let j = i + 1; j < bs.length && !/^h[1-3]$/.test(bs[j].type) && t.length < 300; j++) t += (t ? ' ' : '') + (bs[j].text || '');
+    return { head: bs[i].text, text: t.slice(0, 300) };
+  }
+  let t = bs[i].labelOnly ? '' : bs[i].text;
+  for (let j = i + 1; bs[j]?.pq && t.length < 420; j++) t += (t ? ' ' : '') + bs[j].text;
+  return { head: '', text: (t.trim() || bs[i].text).slice(0, 420) };
+}
+function markRail() {
+  if (rail.hidden || !st.turns?.length) return;
+  let on = -1;
+  st.turns.forEach((i, k) => { if (i <= st.pos) on = k; });
+  for (const b of rail.querySelectorAll('.tick')) b.classList.toggle('on', +b.dataset.turn === on);
+}
+rail.addEventListener('mouseover', (e) => {
+  const t = e.target.closest('.tick'), tip = rail.querySelector('.tip');
+  if (!t || !tip) return;
+  const k = +t.dataset.turn;
+  const h = turnHint(st.turns[k]);
+  tip.querySelector('.tip-n').textContent = `${st.railChat ? 'You' : 'Section'} · ${k + 1} of ${st.turns.length}`;
+  tip.querySelector('.tip-h').textContent = h.head;
+  tip.querySelector('.tip-t').textContent = h.text;
+  tip.style.top = `${t.offsetTop + t.offsetHeight / 2}px`;
+  tip.classList.add('show');
+});
+rail.addEventListener('mouseleave', () => rail.querySelector('.tip')?.classList.remove('show'));
+rail.addEventListener('click', (e) => {
+  const t = e.target.closest('.tick');
+  if (!t || !st.doc) return;
+  const i = st.turns[+t.dataset.turn];
+  setPos(i);
+  mode?.goTo(i);
+});
+
+// The document's HTML: blocks in order, with two kinds framed together. A prompt's text
+// (after its "You" heading) is one card, folded to a few lines with a fade when it's long
+// (Show more / Show less); a chat's "Writing" block is one section.
+const PROMPT_FOLD = 640; // characters: longer prompts start folded
+function docHTML(bs) {
+  const out = [];
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i];
+    out.push(blockHTML(b, i));
+    if (b.hasPrompt) {
+      const body = [];
+      let j = i + 1, len = 0;
+      for (; bs[j]?.pq; j++) { body.push(blockHTML(bs[j], j)); len += (bs[j].text || '').length; if (bs[j].pq === 'end') { j++; break; } }
+      const long = len > PROMPT_FOLD || body.length > 9;
+      const fold = long ? `<div class="pq-fold"><button type="button" class="pq-more" data-pc="${i}">${b.open ? 'Show less' : 'Show more'}</button></div>` : '';
+      out.push(`<div class="pq-card${long ? ' long' : ''}${b.open ? ' open' : ''}" data-pc="${i}"><div class="pq-body">${body.join('')}</div>${fold}</div>`);
+      i = j - 1;
+    } else if (b.writing && bs[i - 1]?.writing !== b.writing) {
+      out.pop();
+      const body = [];
+      let j = i;
+      for (; bs[j]?.writing === b.writing; j++) body.push(blockHTML(bs[j], j));
+      out.push(`<section class="wb-card"><div class="wb-label">Writing</div>${body.join('')}</section>`);
+      i = j - 1;
+    }
+  }
+  return out.join('');
+}
+
+// Show more / Show less on a long prompt.
+function togglePrompt(btn) {
+  const i = +btn.dataset.pc, b = st.doc?.blocks[i];
+  const card = btn.closest('.pq-card');
+  if (!b || !card) return;
+  b.open = !b.open;
+  card.classList.toggle('open', b.open);
+  btn.textContent = b.open ? 'Show less' : 'Show more';
+  st.html = docHTML(st.doc.blocks); // the next mode switch draws it the same way
+  // Folding a prompt you've scrolled into: back to its top, not somewhere in the answer.
+  if (!b.open) { const r = card.getBoundingClientRect(); if (r.top < 0) card.previousElementSibling?.scrollIntoView({ block: 'start' }); }
+  if (mode === Book) mode.relayout();
 }
 
 const ABBR = /\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|cf|Fig|No|Vol|pp|approx|Inc|Ltd|Co)\.$/i;
@@ -372,6 +493,7 @@ function updateProgress() {
   let h = -1;
   for (const i of st.heads) { if (i <= st.pos) h = i; else break; }
   $('#section').textContent = h >= 0 ? st.doc.blocks[h].text : st.doc.title;
+  markRail();
 }
 
 const blockEl = (p) => stage.querySelector(`[data-b="${p}"]`);
@@ -1266,6 +1388,8 @@ stage.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 stage.addEventListener('click', (e) => {
+  const more = e.target.closest('.pq-more');
+  if (more) { togglePrompt(more); return; }
   const a = e.target.closest('a[href]');
   if (a) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); return; }
   if (getSelection().toString()) return;
