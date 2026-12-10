@@ -724,9 +724,15 @@ async function extract() {
     if (UI_ROW.test(lo)) {
       // Text next to text is one cell ("**{count}**" arrives as three pieces).
       const kids = n.kids.reduce((xs, k) => { const l = xs[xs.length - 1]; if (k.t === 'text' && l?.t === 'text') xs[xs.length - 1] = { t: 'text', v: l.v + k.v }; else xs.push(k); return xs; }, []);
-      const cells = kids.map((k) => {
-        const body = uiHtml(k, false, ctx).trim();
-        const grow = k.t === 'tag' && UI_BOX.test(k.name) ? ' data-grow="1"' : '';
+      // A picture next to text (a logo beside its name and description) is a small icon,
+      // as the chat drew it, not a full picture; a row of only pictures stays a gallery.
+      const ONLY_PIC = /^(\[?!\[[^\]]*\]\([^)\s]+\)\]?(\([^)\s]+\))?\s*)+$/;
+      const bodies = kids.map((k) => uiHtml(k, false, ctx).trim());
+      const mixed = bodies.some((b) => b && ONLY_PIC.test(b)) && bodies.some((b) => b && !ONLY_PIC.test(b));
+      const cells = kids.map((k, i) => {
+        const body = bodies[i];
+        const thumb = mixed && ONLY_PIC.test(body);
+        const grow = thumb ? ' data-size="thumb"' : k.t === 'tag' && UI_BOX.test(k.name) ? ' data-grow="1"' : '';
         return body && `<div data-ui="cell"${grow}>\n\n${body}\n\n</div>`;
       }).filter(Boolean);
       return div('row', cells.join('\n\n'));

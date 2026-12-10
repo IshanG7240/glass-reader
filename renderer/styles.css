@@ -525,6 +525,10 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .gr-ui [data-ui="row"][data-justify="around"] { justify-content: space-around; }
 .gr-ui [data-ui="cell"] { min-width: 0; display: flex; flex-direction: column; gap: 0.4em; }
 .gr-ui [data-ui="cell"][data-grow] { flex: 1 1 11em; }
+/* A logo or picture beside text: a small icon, the size the chat showed it. */
+.gr-ui [data-ui="cell"][data-size="thumb"] { flex: none; width: 2.6em; }
+.gr-ui [data-ui="cell"][data-size="thumb"] img { width: 2.6em; height: 2.6em; max-height: none; object-fit: cover; border-radius: 0.5em; margin: 0; }
+.gr-ui [data-ui="row"]:has(> [data-size="thumb"]) > [data-ui="cell"]:not([data-size]) { flex: 1 1 0; }
 .gr-ui[data-ui="grid"], .gr-ui [data-ui="grid"] {
   display: grid; gap: var(--gap, 0.6em);
   grid-template-columns: repeat(auto-fit, minmax(max(9.5em, calc((100% - (var(--cols, 2) - 1) * 0.8em) / var(--cols, 2))), 1fr));
