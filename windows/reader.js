@@ -192,88 +192,167 @@ async function readVSCode(table, name) {
   return show({ skipInbox: true });
 }
 
+// ---------- what Ctrl+Alt+C reads ----------
+// host.cs took a snapshot of the window you were looking at before showing anything:
+// its process, window handle (hwnd), program path (exe) and title. Each kind of app has
+// its own way of telling what it shows; when one can tell for sure it opens that,
+// otherwise it offers what that window holds, and only then everything (the picker).
+
+// Questions about that window, answered by host.cs (uia.cs): { t, id, ... } comes back.
+const hostWaiting = new Map();
+function hostAsk(c, args, timeout) {
+  return new Promise((resolve) => {
+    const id = crypto.randomBytes(6).toString('hex');
+    const t = setTimeout(() => { hostWaiting.delete(id); resolve(null); }, timeout);
+    hostWaiting.set(id, (m) => { clearTimeout(t); resolve(m); });
+    cmd({ c, id, ...args });
+  });
+}
+// The documents in it (web views: name and address), its tabs, and its text.
+const windowDocs = (w) => hostAsk('uia', w, 5000).then((m) => (Array.isArray(m?.docs) ? m.docs : []));
+const windowTabs = (w) => hostAsk('tabs', w, 1500).then((m) => (Array.isArray(m?.tabs) ? m.tabs : []));
+const windowText = (w) => hostAsk('generic', w, 3500);
+
+const norm = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function openDoc(file) { inbox = null; sendOpen(file); show({ skipInbox: true }); }
+const note = (title, text) => cmd({ c: 'balloon', title, text });
+const noBrowser = (what) => note(`Connect your browser to read ${what}`,
+  `${what} are read through Glass Reader’s browser extension, signed in to the same account: its Options, then Connect.`);
+
 // Apps that can say what they show: their window's program → [kind, name].
 const APPS = {
   chrome: ['browser', 'Chrome'], msedge: ['browser', 'Edge'], brave: ['browser', 'Brave'], chromium: ['browser', 'Chromium'],
   vivaldi: ['browser', 'Vivaldi'], code: ['vscode', 'VS Code'], 'code - insiders': ['vscode', 'VS Code'], cursor: ['vscode', 'Cursor'],
 };
+const TERMINALS = /^(windowsterminal|openconsole|conhost|cmd|pwsh|powershell|wezterm-gui|alacritty|mintty|tabby|hyper|warp|wsl|bash)$/;
 
-// The documents in an app's window, as UI Automation sees them (host.cs / uia.cs).
-const uiaWaiting = new Map();
-function windowDocs(pid) {
-  return new Promise((resolve) => {
-    const id = crypto.randomBytes(6).toString('hex');
-    const t = setTimeout(() => { uiaWaiting.delete(id); resolve([]); }, 5000);
-    uiaWaiting.set(id, (docs) => { clearTimeout(t); resolve(Array.isArray(docs) ? docs : []); });
-    cmd({ c: 'uia', id, pid });
-  });
+// Which kind of app the window belongs to.
+function appOf(table, snap) {
+  const prog = (table.name.get(table.fg) || '').toLowerCase();
+  const exe = String(snap?.exe || '');
+  if (prog === 'chatgpt') return { kind: 'chatgpt', name: 'ChatGPT' };
+  // claude.exe is both the Claude desktop app and the Claude Code CLI (in an old-style
+  // console window): the app is installed as a package and draws a Chromium window.
+  if (prog === 'claude' && (/[\\/](WindowsApps[\\/]Claude_|AnthropicClaude[\\/])/i.test(exe) || /^Chrome_WidgetWin/.test(snap?.cls || ''))) return { kind: 'claude-desktop', name: 'Claude' };
+  if (APPS[prog]) return { kind: APPS[prog][0], name: APPS[prog][1] };
+  if (TERMINALS.test(prog) || prog === 'claude' || prog === 'codex') return { kind: 'terminal', name: prog === 'windowsterminal' ? 'Windows Terminal' : 'Terminal' };
+  return { kind: 'other', name: prog };
+}
+
+// A chat read from its website by the connected browser (read-focused.js does the asking).
+function readChatInBrowser(flag, id, title) {
+  const args = [path.join(ROOT, 'bin', 'read-focused.js'), '--from', 'browser', flag, id || '-', '--title', title || ''];
+  const child = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true });
+  child.on('error', (err) => debug('read chat failed:', err.message));
 }
 
 // The ChatGPT desktop app (ChatGPT.exe; it holds Codex too). A Codex thread is on this
 // computer: read it. A ChatGPT chat lives on chatgpt.com: the browser extension reads it
 // there (with the browser's sign-in), in a background tab.
-async function readChatGPTApp(pid) {
-  const docs = await windowDocs(pid);
+async function readChatGPTApp(w) {
+  const docs = await windowDocs(w);
   const main = docs.find((d) => /^app:/.test(d.url || '')) || docs[0];
   let target = null;
   try { target = codex.desktopTarget(main?.name || ''); } catch (err) { debug('desktop target:', err.message); }
   debug('chatgpt app', JSON.stringify(main?.name || ''), JSON.stringify(target));
   if (target?.kind === 'codex') {
     const doc = codex.docForThread(target.id);
-    if (doc) { inbox = null; sendOpen(doc.file); return show({ skipInbox: true }); }
-    return cmd({ c: 'balloon', title: 'Glass Reader', text: 'That Codex thread has no answer yet.' });
+    return doc ? openDoc(doc.file) : note('Glass Reader', 'That Codex thread has no answer yet.');
   }
   if (target?.kind === 'chatgpt') {
-    if (!focus.records().some((r) => r.app === 'browser')) {
-      return cmd({ c: 'balloon', title: 'Connect your browser to read ChatGPT chats',
-        text: 'Chats from the ChatGPT app are read through Glass Reader’s browser extension, signed in to ChatGPT: its Options, then Connect.' });
-    }
-    const args = [path.join(ROOT, 'bin', 'read-focused.js'), '--from', 'browser', '--chatgpt', target.id || '-', '--title', target.title || ''];
-    const child = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true });
-    child.on('error', (err) => debug('read chatgpt failed:', err.message));
-    return undefined;
+    if (!focus.records().some((r) => r.app === 'browser')) return noBrowser('ChatGPT chats');
+    return readChatInBrowser('--chatgpt', target.id, target.title);
   }
   return showPicker();
 }
 
-// Ctrl+Alt+C: whatever the window you were looking at shows (host.cs took a snapshot of
-// it before showing anything). A browser or editor with its Glass Reader extension: the
-// page or the file. The ChatGPT app: its chat or Codex thread. Otherwise the Claude
-// Code session in that window, or the Codex CLI's thread, else the picker.
-function readFocused(snap) {
-  try {
-    const table = snap ? claude.winTable(snap) : null;
-    if (table && /^chatgpt$/i.test(table.name.get(table.fg) || '') && table.fg !== host?.pid) {
-      readChatGPTApp(table.fg).catch((err) => { debug('chatgpt app failed:', err.message); showPicker(); });
-      return undefined;
-    }
-    const [kind, name] = (table && APPS[(table.name.get(table.fg) || '').toLowerCase()]) || [];
-    const can = (r) => r.app === kind && (kind !== 'browser' || [name, 'the browser'].includes(r.name) || name === 'Vivaldi');
-    if (kind === 'browser' && !focus.records().some(can)) {
-      return cmd({ c: 'balloon', title: `Glass Reader isn’t connected in ${name}`, text: 'Right-click its toolbar button, Options, then Connect. No button? Load the extension first (README).' });
-    }
-    if (kind === 'vscode' && focus.records().some(can)) {
-      readVSCode(table, name).catch((err) => { debug('vscode failed:', err.message); showPicker(); });
-      return undefined;
-    }
-    if (kind && focus.records().some(can)) {
-      debug('read-focused', name);
-      // Its own process: reading a page takes a moment, and it talks back over the pipe.
-      const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'read-focused.js'), '--from', kind, '--name', name], { stdio: 'ignore', windowsHide: true });
-      child.on('error', (err) => debug('read-focused failed:', err.message));
-      return undefined;
-    }
-    const f = table && table.fg !== host?.pid ? claude.focusedSessionWin(table) : {};
-    debug('read-focused', table?.fg, JSON.stringify(table?.title || ''), f.session?.sessionId || (f.several ? `${f.several} sessions` : 'none'));
-    const doc = f.session ? claude.docForSession(f.session.sessionId) : null;
-    if (doc) { inbox = null; sendOpen(doc.file); return show({ skipInbox: true }); }
-    // The Codex CLI in that terminal.
-    const thread = !f.session && !f.several && table && table.fg !== host?.pid ? codex.threadForWindow(table) : null;
-    const tdoc = thread ? codex.docForThread(thread) : null;
-    debug('codex thread', thread || 'none');
-    if (tdoc) { inbox = null; sendOpen(tdoc.file); return show({ skipInbox: true }); }
-  } catch (err) { debug('read-focused failed:', err.message); }
+// The Claude desktop app: a Claude Code session in its Code tab is on this computer;
+// a chat lives on claude.ai, read there by the browser like ChatGPT's.
+async function readClaudeApp(w, table) {
+  // Two documents: the app's own shell (file://…app.asar) and the claude.ai page, whose
+  // name is "<chat title> - Claude" and address claude.ai/chat/<id> on a chat.
+  const docs = await windowDocs(w);
+  const page = docs.find((d) => /^https:\/\/claude\.ai\//.test(d.url || '')) || null;
+  const title = String(page?.name || '').replace(/\s*[-–—]\s*Claude$/i, '').trim();
+  const id = /claude\.ai\/chat\/([0-9a-f-]{36})/i.exec(page?.url || '')?.[1] || '';
+  const code = claude.sessionSummaries().filter((s) => s.where === 'Claude desktop app');
+  debug('claude app', JSON.stringify(title), page?.url || 'no page', `${code.length} code sessions`);
+  const same = title && code.find((s) => norm(s.name) === norm(title));
+  if (same) { const doc = claude.docForSession(same.sessionId); if (doc) return openDoc(doc.file); }
+  if (id) {
+    if (!focus.records().some((r) => r.app === 'browser')) return noBrowser('Claude chats');
+    return readChatInBrowser('--claude', id, title);
+  }
+  if (code.length) return showPicker({ title: 'Claude', items: code });
+  return note('Glass Reader', 'Open a chat in Claude first.');
+}
+
+// A terminal: the Claude Code session or Codex CLI in its active tab. With several and
+// no telling which, the ones in this window to choose from.
+async function readTerminal(w, table, name) {
+  const f = claude.focusedSessionWin(table);
+  debug('terminal', table.fg, JSON.stringify(table.title), f.session?.sessionId || (f.several ? `${f.several} sessions` : 'none'));
+  if (f.session) { const doc = claude.docForSession(f.session.sessionId); if (doc) return openDoc(doc.file); }
+  const thread = !f.several ? codex.threadForWindow(table) : null;
+  debug('codex thread', thread || 'none');
+  if (thread) { const doc = codex.docForThread(thread); if (doc) return openDoc(doc.file); }
+  if (!f.several) return showPicker();
+  // This window's sessions; the selected tab (UI Automation) marks the one you're on.
+  const ids = new Set(claude.sessionForPids([table.fg], { table, all: true }).map((s) => s.sessionId));
+  const tabs = await windowTabs(w);
+  const on = norm(tabs.find((t) => t.selected)?.name || table.title);
+  const items = claude.sessionSummaries().filter((s) => ids.has(s.sessionId))
+    .map((s) => ({ ...s, active: !!on && (on === norm(s.name) || on.includes(norm(s.name))), open: tabs.some((t) => norm(t.name).includes(norm(s.name))) }));
+  const now = items.filter((x) => x.active);
+  if (now.length === 1) { const doc = claude.docForSession(now[0].sessionId); if (doc) return openDoc(doc.file); }
+  items.sort((a, b) => (b.active - a.active) || (b.open - a.open) || (b.at - a.at));
+  return items.length ? showPicker({ title: name, items }) : showPicker();
+}
+
+// Any other app: a readable file named in its title, else the text it shows.
+async function readOther(w, table, name) {
+  const file = /[A-Za-z]:\\[^<>:"|?*\r\n]+?\.(pdf|epub|docx|md|markdown|html?|txt)\b/i.exec(table.title)?.[0];
+  if (file && fs.existsSync(file)) return openDoc(file);
+  const g = await windowText(w);
+  // Chromium/Electron text holds a U+FFFC per embedded object; drop those.
+  const text = String(g?.text || '').replace(/\uFFFC/g, '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n');
+  debug('other app', name, JSON.stringify(table.title), `${text.length} chars`);
+  if (text.trim().length >= 40) {
+    const title = (g?.doc?.name || table.title || name || 'Window').replace(/\s+[-–—]\s+[^-–—]+$/, '').trim() || 'Window';
+    return openDoc(focus.writeDoc({ kind: 'text', title, content: text }));
+  }
   return showPicker();
+}
+
+// Ctrl+Alt+C.
+function readFocused(snap) {
+  const table = snap ? claude.winTable(snap) : null;
+  if (!table?.fg || table.fg === host?.pid) return showPicker();
+  const w = { pid: table.fg, hwnd: snap.hwnd || 0 };
+  const app = appOf(table, snap);
+  debug('read', app.kind, app.name, JSON.stringify(table.title), snap.exe || '');
+  const fallback = (err) => { debug(`${app.kind} failed:`, err?.stack || err); showPicker(); };
+  try {
+    if (app.kind === 'chatgpt') return void readChatGPTApp(w).catch(fallback);
+    if (app.kind === 'claude-desktop') return void readClaudeApp(w, table).catch(fallback);
+    if (app.kind === 'browser' || app.kind === 'vscode') {
+      const can = (r) => r.app === app.kind && (app.kind !== 'browser' || [app.name, 'the browser'].includes(r.name) || app.name === 'Vivaldi');
+      if (!focus.records().some(can)) {
+        if (app.kind === 'browser') return note(`Glass Reader isn’t connected in ${app.name}`, 'Right-click its toolbar button, Options, then Connect. No button? Load the extension first (README).');
+        return readTerminal(w, table, app.name).catch(fallback); // no editor extension: its terminals' sessions
+      }
+      if (app.kind === 'vscode') return void readVSCode(table, app.name).catch(fallback);
+      // Its own process: reading a page takes a moment, and it talks back over the pipe.
+      const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'read-focused.js'), '--from', 'browser', '--name', app.name], { stdio: 'ignore', windowsHide: true });
+      return void child.on('error', fallback);
+    }
+    if (app.kind === 'terminal') return void readTerminal(w, table, app.name).catch(fallback);
+    // Anything else: a terminal-like window holding a Claude Code session (e.g. a third-party
+    // terminal), else whatever the window shows.
+    const f = claude.focusedSessionWin(table);
+    if (f.session || f.several) return void readTerminal(w, table, app.name).catch(fallback);
+    return void readOther(w, table, app.name).catch(fallback);
+  } catch (err) { return fallback(err); }
 }
 
 let quitting = false;
@@ -422,7 +501,7 @@ function onHost(line) {
       if (m.item === 'quit') return quit();
       return undefined;
     case 'dialog': { const r = dialogs.get(m.id); dialogs.delete(m.id); return r?.(m.path || null); }
-    case 'uia': { const r = uiaWaiting.get(m.id); uiaWaiting.delete(m.id); return r?.(m.docs); }
+    case 'uia': case 'tabs': case 'generic': { const r = hostWaiting.get(m.id); hostWaiting.delete(m.id); return r?.(m); }
     case 'error':
       console.error(m.message);
       return process.exit(1);

@@ -9,6 +9,8 @@
 //   * lists what this window has open ({type:'options'}): its files, and the processes
 //     (this extension host, the terminals) that Claude Code and Codex run under, so the
 //     reader can offer every one of them; {type:'capture', uri} then reads one file.
+//   * keeps track of where you were last: a file, a terminal, or a Claude Code or Codex
+//     tab, so the reader can put that one first (see `focus` in options()).
 // No network port is opened.
 
 const vscode = require('vscode');
@@ -41,38 +43,120 @@ const allTabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((tab
 const tabFor = (uri) => allTabs().find(({ tab }) => (tab.input?.uri || tab.input?.modified)?.toString() === uri)?.tab || null;
 
 // A tab's kind: a file, a Markdown preview, a Claude Code or Codex conversation, or something else.
+// The editor-area views of the two extensions (from their package.json and code):
+//   Claude Code  webview panel 'claudeVSCodePanel' (VS Code reports it as
+//                'mainThreadWebview-claudeVSCodePanel'); 'claudePlanPreview' is a plan, not a chat
+//   Codex        custom editor 'chatgpt.conversationEditor' on openai-codex://route/local/<thread>,
+//                or webview panel 'chatgpt.panelView'
+// Their sidebar views (claudeVSCodeSidebar[Secondary], chatgpt.sidebar[Secondary]View) are
+// webview views of another extension: the API can't see them, open or focused.
 function tabKind(tab) {
   const input = tab.input;
   if (input instanceof vscode.TabInputText) return input.uri.scheme === 'file' || input.uri.scheme === 'untitled' ? 'file' : 'other';
-  if (input instanceof vscode.TabInputCustom) return input.uri.scheme === 'file' && READER_FILES.test(input.uri.fsPath) ? 'file' : 'other';
+  if (input instanceof vscode.TabInputCustom) {
+    if (input.uri.scheme === 'openai-codex' || /^chatgpt\./.test(input.viewType)) return 'codex';
+    return input.uri.scheme === 'file' && READER_FILES.test(input.uri.fsPath) ? 'file' : 'other';
+  }
   if (input instanceof vscode.TabInputWebview) {
+    if (/claudePlanPreview/i.test(input.viewType)) return 'other';
     if (/claude/i.test(input.viewType)) return 'claude';
     if (/chatgpt|codex|openai/i.test(input.viewType)) return 'codex';
     if (/preview/i.test(tab.label)) return 'preview';
   }
   return 'other';
 }
+// The Codex thread a tab shows (openai-codex://route/local/<id>), if it says.
+const threadOf = (tab) => {
+  const u = tab.input?.uri;
+  return u?.scheme === 'openai-codex' ? (u.path.match(/^\/?local\/([^/?#]+)/) || [])[1] || null : null;
+};
+
+// ---------- where you were last ----------
+// VS Code doesn't tell an extension what has keyboard focus. What it does tell:
+//   * the active tab of the active group changing (a file, a Claude Code or Codex tab)
+//   * you moving the cursor or selecting in a text editor (keyboard or mouse)
+//   * a terminal becoming the active one, being typed in for the first time, or running
+//     a command (with shell integration)
+// The most recent of these is where you probably are. Clicking into a terminal or a
+// sidebar that was already showing fires nothing, so this can lag behind.
+const seen = { editor: 0, terminal: 0, claude: 0, codex: 0, other: 0 };
+const termSeen = new WeakMap(); // terminal → when it was last used
+let lastTerm = null, lastTab = null;
+
+function sawTerminal(t) {
+  if (!t) return;
+  lastTerm = t;
+  seen.terminal = Date.now();
+  termSeen.set(t, seen.terminal);
+}
+function sawTabs() {
+  const t = vscode.window.tabGroups.activeTabGroup?.activeTab || null;
+  if (t === lastTab) return;
+  lastTab = t;
+  if (!t) return;
+  const k = tabKind(t);
+  seen[k === 'file' || k === 'preview' ? 'editor' : k] = Date.now();
+}
+function sawSelection(e) {
+  const { Keyboard, Mouse } = vscode.TextEditorSelectionChangeKind;
+  if (e.kind !== Keyboard && e.kind !== Mouse) return; // moved by code, not by you
+  if (!['file', 'untitled'].includes(e.textEditor.document.uri.scheme)) return; // output, diff panes, …
+  seen.editor = Date.now();
+}
+
+// → { kind: 'editor'|'terminal'|'claude'|'codex'|'unknown', since, age, … }
+async function focusNow() {
+  const tab = vscode.window.tabGroups.activeTabGroup?.activeTab || null;
+  let [kind, since] = Object.entries(seen).sort((a, b) => b[1] - a[1])[0];
+  if (!since) { // nothing seen since startup: go by what is showing
+    const k = tab ? tabKind(tab) : 'other';
+    kind = k === 'file' || k === 'preview' ? 'editor' : k;
+  }
+  const out = { kind: kind === 'other' ? 'unknown' : kind, since, age: since ? Date.now() - since : null };
+  if (kind === 'terminal') {
+    const t = lastTerm && vscode.window.terminals.includes(lastTerm) ? lastTerm : vscode.window.activeTerminal;
+    if (t) { out.term = t.name; out.pid = await pidOf(t); }
+  } else if (tab && tabKind(tab) === (kind === 'editor' ? 'file' : kind)) {
+    out.label = tab.label;
+    if (tab.input?.uri) out.uri = tab.input.uri.toString();
+    if (kind === 'codex') out.thread = threadOf(tab);
+  }
+  return out;
+}
+
+const pidOf = (t) => Promise.race([t.processId, new Promise((r) => setTimeout(() => r(null), 300))]).catch(() => null);
 
 // What this window has open, for the reader's chooser.
 async function options() {
   const tabs = [];
-  for (const { tab, active } of allTabs()) {
-    const kind = tabKind(tab);
-    if (kind === 'other') continue;
-    const uri = tab.input?.uri;
-    const file = uri?.scheme === 'file' ? uri.fsPath : null;
-    tabs.push({ kind, label: tab.label, uri: uri ? uri.toString() : null, file, dirty: !!tab.isDirty, active });
+  for (const g of vscode.window.tabGroups.all) {
+    for (const tab of g.tabs) {
+      const kind = tabKind(tab);
+      if (kind === 'other') continue;
+      const uri = tab.input?.uri;
+      const file = uri?.scheme === 'file' ? uri.fsPath : null;
+      tabs.push({
+        kind, label: tab.label, uri: uri ? uri.toString() : null, file, dirty: !!tab.isDirty,
+        active: g.isActive && tab.isActive, shown: tab.isActive, group: g.viewColumn,
+        ...(kind === 'codex' ? { thread: threadOf(tab) } : {}),
+      });
+    }
   }
+  const groups = vscode.window.tabGroups.all.map((g) => ({
+    column: g.viewColumn, active: g.isActive, tabs: g.tabs.length,
+    shows: g.activeTab ? { kind: tabKind(g.activeTab), label: g.activeTab.label } : null,
+  }));
   const ed = vscode.window.activeTextEditor;
   const selection = ed && !ed.selection.isEmpty ? ed.document.uri.toString() : null;
   const terms = [];
   for (const t of vscode.window.terminals) {
-    const pid = await Promise.race([t.processId, new Promise((r) => setTimeout(() => r(null), 300))]);
-    if (pid) terms.push({ name: t.name, pid, active: t === vscode.window.activeTerminal });
+    const pid = await pidOf(t);
+    if (pid) terms.push({ name: t.name, pid, active: t === vscode.window.activeTerminal, last: termSeen.get(t) || 0 });
   }
   return {
-    kind: 'options', app: vscode.env.appName, host: process.pid, tabs, selection, terms,
+    kind: 'options', app: vscode.env.appName, host: process.pid, tabs, groups, selection, terms,
     folders: (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath),
+    focus: await focusNow(), recent: { ...seen }, now: Date.now(), windowFocused: vscode.window.state.focused,
   };
 }
 
@@ -141,6 +225,20 @@ function activate(context) {
   server.listen(SOCK, () => { process.umask(old); record(vscode.window.state.focused); });
 
   context.subscriptions.push(vscode.window.onDidChangeWindowState((s) => record(s.focused)));
+
+  // Where you were last (see focusNow). Some events are newer than engine 1.80: only if there.
+  const w = vscode.window;
+  lastTab = w.tabGroups.activeTabGroup?.activeTab || null;
+  lastTerm = w.activeTerminal || null;
+  context.subscriptions.push(
+    w.tabGroups.onDidChangeTabs(sawTabs),
+    w.tabGroups.onDidChangeTabGroups(sawTabs),
+    w.onDidChangeTextEditorSelection(sawSelection),
+    w.onDidChangeActiveTerminal(sawTerminal),
+    w.onDidCloseTerminal((t) => { if (t === lastTerm) lastTerm = null; }),
+  );
+  if (w.onDidChangeTerminalState) context.subscriptions.push(w.onDidChangeTerminalState(sawTerminal)); // 1.71+: first typed into
+  if (w.onDidStartTerminalShellExecution) context.subscriptions.push(w.onDidStartTerminalShellExecution((e) => sawTerminal(e.terminal))); // 1.93+
 }
 
 function deactivate() {

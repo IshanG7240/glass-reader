@@ -398,6 +398,12 @@ exports.sites = {
     routes: [
       { match: /^\/chat\//, body: html('Eigenvalues, intuitively - Claude', transcript(8)) },
       { match: /^\/api\/organizations$/, body: [{ uuid: ORG, capabilities: ['chat'] }] },
+      // Your chats, newest first (the Claude desktop app's chat is found by its title).
+      { match: /^\/api\/organizations\/[\w-]+\/chat_conversations$/, body: (u) => (u.searchParams.get('offset') > 0 ? [] : [
+        { uuid: '0b1c2d3e-0000-6172-8394-a5b6c7d8e9f0', name: 'Shopping list', updated_at: '2026-01-03T10:00:00Z' },
+        { uuid: CLAUDE_ID, name: 'Eigenvalues, intuitively', updated_at: '2026-01-02T10:00:00Z' },
+        { uuid: '0b1c2d3e-1111-6172-8394-a5b6c7d8e9f0', name: 'Eigenvalues, intuitively', updated_at: '2025-12-01T10:00:00Z' },
+      ]) },
       { match: /^\/api\/organizations\/[\w-]+\/chat_conversations\/[\w-]+$/, body: claudeConversation },
     ],
   },
@@ -424,6 +430,13 @@ exports.expectImages = { 'chatgpt-images': 6, 'chatgpt-share': 1, 'chatgpt-share
 // Blocks of a type the reader should make (at least): ChatGPT's cards, rows, grids, quiz
 // and poll as "ui" blocks; its code block kept; the inline drawing as a picture.
 exports.expectTypes = { 'chatgpt-share': { ui: 5, code: 1, img: 2 } };
+// Chats opened in a desktop app, read through the extension (as the reader asks for them).
+// By title, the newest chat with that title is the one.
+exports.appChats = {
+  'claude-app-id': { claude: { id: CLAUDE_ID, title: 'Eigenvalues, intuitively' }, title: 'Eigenvalues, intuitively', url: CLAUDE_ID, turns: QUESTIONS.length },
+  'claude-app-title': { claude: { id: '', title: 'Eigenvalues, intuitively' }, title: 'Eigenvalues, intuitively', url: CLAUDE_ID, turns: QUESTIONS.length },
+  'claude-app-missing': { claude: { id: '', title: 'No such chat' }, error: /No Claude chat called/ },
+};
 exports.expectTurns = { chatgpt: QUESTIONS.length, claude: QUESTIONS.length, gemini: QUESTIONS.length, 'chatgpt-images': 4, 'chatgpt-page': 5, 'chatgpt-share': 1, 'chatgpt-share-api': 1 };
 // What the first prompt's heading should say (not the app's wrapper around it).
 exports.expectHead = { 'chatgpt-share-api': 'Kyros — engineering brief' };

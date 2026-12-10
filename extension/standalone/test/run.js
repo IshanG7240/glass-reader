@@ -194,6 +194,24 @@ async function main() {
       for (const l of logs) console.log('     ', l);
       await c.send('Target.closeTarget', { targetId });
     }
+    // Chats from a desktop app, as the reader asks for them ({ type: 'capture', claude }):
+    // found in this browser's account, read in a background tab that closes again.
+    for (const [name, a] of Object.entries(F.appChats || {})) {
+      if (want.length && !want.some((w) => name.includes(w))) continue;
+      logs.length = 0;
+      let page = {}, tabs = -1;
+      try {
+        const fn = a.claude ? 'captureClaudeChat' : 'captureChatGPT';
+        page = await evaluate(c, bg, `${fn}(${JSON.stringify(a.claude || a.chatgpt)}).catch((e) => ({ error: String(e.message || e) }))`);
+        await sleep(500);
+        tabs = await evaluate(c, bg, `chrome.tabs.query({}).then((ts) => ts.filter((t) => /claude\\.ai|chatgpt\\.com/.test(t.url || '')).length)`);
+      } catch (e) { logs.push('harness: ' + String(e.message || e).slice(0, 300)); }
+      const turns = (String(page.content || '').match(/id="gr-turn-/g) || []).length;
+      const ok = !tabs && (a.error ? a.error.test(page.error || '') : !page.error && page.title === a.title && turns === a.turns && String(page.url).includes(a.url)) && !logs.length;
+      if (!ok) failed++;
+      console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`, JSON.stringify({ error: page.error, title: page.title, url: page.url, turns, tabs }));
+      for (const l of logs) console.log('     ', l);
+    }
   } catch (e) {
     failed++;
     console.log('FAIL', e.message || e);

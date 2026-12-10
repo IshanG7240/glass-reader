@@ -776,7 +776,8 @@ body.fetching #stage, body.fetching #hud, body.fetching #welcome { visibility: h
 }
 .picker-card h2 { margin: 0 12px 14px; font: 600 15px/1 var(--ui); display: flex; justify-content: space-between; gap: 12px; }
 .picker-card h2 span { font-weight: 450; font-size: 12.5px; color: var(--fg-faint); }
-#picker-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+#picker-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; scrollbar-width: none; }
+#picker-list::-webkit-scrollbar { display: none; } /* still scrolls: wheel, keys */
 #picker-list .empty { color: var(--fg-dim); margin: 8px 12px; font-size: 14px; }
 .sess {
   display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; align-items: start; text-align: left;

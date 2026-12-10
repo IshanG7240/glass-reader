@@ -210,50 +210,172 @@ function turns(entries) {
   return out;
 }
 
-// The session's title as Claude Code shows it: one you set (/rename), else the one
-// it generated ("Fix flaky login tests"). Read from the raw text so the picker
-// doesn't have to parse whole transcripts.
-function transcriptTitle(file) {
-  let text = '';
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return ''; }
-  const last = (key) => {
-    const re = new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g');
-    let m, v = '';
-    while ((m = re.exec(text))) v = m[1];
-    try { return v ? JSON.parse(v).trim() : ''; } catch { return ''; }
+// ---------- what has been read already ----------
+// The reader keeps this module loaded, and Ctrl+Alt+C has to decide at once. So a
+// transcript is read once and after that only what was appended to it (Claude Code only
+// ever appends), and a folder is listed again only when it changes.
+
+const statOf = (p) => { try { return fs.statSync(p); } catch { return null; } };
+
+// Bytes [from, to) of a file.
+function readRange(file, from, to) {
+  const buf = Buffer.alloc(Math.max(0, to - from));
+  const fd = fs.openSync(file, 'r');
+  try {
+    for (let n = 0; n < buf.length;) {
+      const got = fs.readSync(fd, buf, n, buf.length - n, from + n);
+      if (!got) return buf.subarray(0, n);
+      n += got;
+    }
+  } finally { fs.closeSync(fd); }
+  return buf;
+}
+
+// A file that only grows, kept parsed: { size, mtimeMs, offset, items, ...extra }.
+// parse(entry) turns each JSON line into what is kept (null: nothing); onText(text, c)
+// sees the raw text of each new chunk. A file that shrank or was rewritten is read again.
+function growingFile(cache, file, { parse, onText, init, limit = 40 }) {
+  const st = statOf(file);
+  if (!st || !st.isFile()) { cache.delete(file); return null; }
+  let c = cache.get(file);
+  if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) { cache.delete(file); cache.set(file, c); return c; }
+  // Appended to, not rewritten: what we read up to still ends a line.
+  if (c && (st.size < c.offset || (c.offset && readRange(file, c.offset - 1, c.offset)[0] !== 0x0a))) c = null;
+  if (!c) c = { offset: 0, items: [], tail: [], ...init() };
+  const buf = readRange(file, c.offset, st.size);
+  const end = buf.lastIndexOf(0x0a) + 1; // the last line may still be being written
+  const add = (text, into) => {
+    if (onText) onText(text, c);
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; } // partial line
+      const x = parse(e, c);
+      if (x) into.push(x);
+    }
   };
-  return { custom: last('customTitle'), ai: last('aiTitle') };
+  if (end) add(buf.toString('utf8', 0, end), c.items);
+  c.offset += end;
+  // A complete last line without its newline yet: counted, but read again next time.
+  c.tail = [];
+  if (end < buf.length) {
+    try { const x = parse(JSON.parse(buf.toString('utf8', end)), {}); if (x) c.tail.push(x); } catch { /* still being written */ }
+  }
+  c.size = st.size; c.mtimeMs = st.mtimeMs; c.derived = null;
+  cache.delete(file); cache.set(file, c);
+  while (cache.size > limit) cache.delete(cache.keys().next().value);
+  return c;
+}
+const allItems = (c) => (c.tail.length ? c.items.concat(c.tail) : c.items);
+
+// What turns() needs of an entry, without tool inputs and outputs (most of a transcript).
+// Every entry keeps a place, since userInput() looks at the one before.
+const slimBlock = (b) => (b && typeof b === 'object' ? (b.type === 'text' ? { type: 'text', text: b.text } : { type: b.type }) : b);
+const slimContent = (x) => (Array.isArray(x) ? x.map(slimBlock) : x);
+function slimEntry(e) {
+  const o = { type: e.type };
+  if (e.timestamp) o.timestamp = e.timestamp;
+  if (e.isSidechain) o.isSidechain = true;
+  if (e.isMeta) o.isMeta = true;
+  if (e.subtype) o.subtype = e.subtype;
+  if (e.attachment) {
+    const a = e.attachment;
+    o.attachment = a.type === 'queued_command' ? { type: a.type, prompt: slimContent(a.prompt), origin: a.origin, commandMode: a.commandMode } : { type: a.type };
+  }
+  if (e.message && (e.type === 'user' || e.type === 'assistant')) {
+    const m = e.message;
+    o.message = { id: m.id, model: m.model, stop_reason: m.stop_reason, content: slimContent(m.content) };
+  }
+  return o;
+}
+
+// A transcript, parsed: { items (slim entries), custom, ai, cwd }.
+const transcriptCache = new Map();
+const lastQuoted = (text, key) => {
+  const re = new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`, 'g');
+  let m, v = null;
+  while ((m = re.exec(text))) v = m[1];
+  if (v === null) return null;
+  try { return JSON.parse(v).trim(); } catch { return null; }
+};
+function transcriptState(file) {
+  try {
+    return growingFile(transcriptCache, file, {
+      init: () => ({ custom: '', ai: '', cwd: '' }),
+      parse: (e, c) => { if (e.cwd && !e.isSidechain) c.cwd = e.cwd; return slimEntry(e); },
+      // Titles are read from the raw text (renames are appended: the last one counts).
+      onText: (text, c) => {
+        const custom = text.includes('"customTitle"') ? lastQuoted(text, 'customTitle') : null;
+        const ai = text.includes('"aiTitle"') ? lastQuoted(text, 'aiTitle') : null;
+        if (custom !== null) c.custom = custom;
+        if (ai !== null) c.ai = ai;
+      },
+    });
+  } catch { return null; }
+}
+// The transcript's answers (turns()), worked out once per change.
+function transcriptTurns(c) {
+  if (!c.derived) c.derived = turns(allItems(c));
+  return c.derived;
+}
+
+// The session's title as Claude Code shows it: one you set (/rename), else the one
+// it generated ("Fix flaky login tests").
+function transcriptTitle(file) {
+  const c = transcriptState(file);
+  return c ? { custom: c.custom, ai: c.ai } : { custom: '', ai: '' };
 }
 
 // Name to show: your own title, then a session name you chose, then the generated title,
 // then Claude Code's derived name ("myapp-main-78").
 function displayName(file, s) {
-  const t = transcriptTitle(file) || {};
+  const t = transcriptTitle(file);
   const ownName = s?.name && s.nameSource && s.nameSource !== 'derived' ? s.name : '';
   return t.custom || ownName || t.ai || s?.name || '';
 }
 
-function transcripts() {
-  const out = [];
+// Every transcript: Map session id → path. Each project folder is listed again only
+// when it changed (a file added or removed), and everything every 30 s regardless.
+const projectDirs = new Map(); // folder → { mtimeMs, ids: [] }
+let projectsAt = 0, projectsIndex = null;
+function transcriptIndex() {
+  let changed = !projectsIndex || Date.now() - projectsAt > 30000;
+  if (changed) projectDirs.clear();
   let dirs = [];
-  try { dirs = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true }); } catch { return out; }
-  for (const dir of dirs) {
-    if (!dir.isDirectory()) continue;
-    for (const f of fs.readdirSync(path.join(PROJECTS_DIR, dir.name))) {
-      if (!f.endsWith('.jsonl')) continue; // subagent transcripts live in subfolders
-      const p = path.join(PROJECTS_DIR, dir.name, f);
-      out.push({ p, m: fs.statSync(p).mtimeMs, id: f.slice(0, -6) });
-    }
+  try { dirs = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { return new Map(); }
+  const seen = new Set();
+  for (const d of dirs) {
+    const dir = path.join(PROJECTS_DIR, d.name);
+    seen.add(dir);
+    const st = statOf(dir);
+    const c = projectDirs.get(dir);
+    if (c && st && c.mtimeMs === st.mtimeMs) continue;
+    let ids = [];
+    // Subagent transcripts live in subfolders.
+    try { ids = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => f.slice(0, -6)); } catch { /* gone */ }
+    projectDirs.set(dir, { mtimeMs: st?.mtimeMs || 0, ids });
+    changed = true;
   }
-  return out;
+  for (const dir of projectDirs.keys()) if (!seen.has(dir)) { projectDirs.delete(dir); changed = true; }
+  if (changed) {
+    projectsIndex = new Map();
+    for (const [dir, c] of projectDirs) for (const id of c.ids) projectsIndex.set(id, path.join(dir, id + '.jsonl'));
+    projectsAt = Date.now();
+  }
+  return projectsIndex;
+}
+
+function transcripts() {
+  return [...transcriptIndex()].map(([id, p]) => ({ p, id, m: statOf(p)?.mtimeMs || 0 }));
 }
 
 function transcriptFor(sessionId, cwd) {
+  if (!sessionId) return null;
   if (cwd) {
     const p = path.join(PROJECTS_DIR, cwd.replace(/[^a-zA-Z0-9]/g, '-'), sessionId + '.jsonl');
     if (fs.existsSync(p)) return p;
   }
-  return transcripts().find((t) => t.id === sessionId)?.p || null;
+  const p = transcriptIndex().get(sessionId);
+  return p && fs.existsSync(p) ? p : null;
 }
 
 // ---------- live sessions ----------
@@ -269,13 +391,18 @@ const readJSON = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
 
 // A Windows process table: { fg, ppid: Map, name: Map, start: Map }.
 function winTable(json) {
-  const t = { fg: 0, title: '', ppid: new Map(), name: new Map(), start: new Map() };
+  // locks (optional): Codex thread id → the pid holding its writer lock, if procs.cs reports it.
+  const t = { fg: 0, title: '', ppid: new Map(), name: new Map(), start: new Map(), locks: null };
   try {
     const o = typeof json === 'string' ? JSON.parse(json) : json;
     t.fg = o.fg || 0;
     t.title = String(o.title || '');
     for (const [pid, ppid, name, start] of o.procs || []) {
       t.ppid.set(pid, ppid); t.name.set(pid, String(name).replace(/\.exe$/i, '')); if (start && start !== '0') t.start.set(pid, String(start));
+    }
+    if (o.locks && typeof o.locks === 'object') {
+      t.locks = new Map();
+      for (const [id, pid] of Array.isArray(o.locks) ? o.locks : Object.entries(o.locks)) if (pid > 0) t.locks.set(String(id).toLowerCase(), Number(pid));
     }
   } catch { /* empty table */ }
   return t;
@@ -405,10 +532,11 @@ function sessionSummaries() {
     if (!transcript) continue;
     let last = null, count = 0, at = 0;
     try {
-      const t = turns(tailEntries(transcript, 1024 * 1024));
+      const c = transcriptState(transcript);
+      const t = c ? transcriptTurns(c) : [];
       count = t.length;
       last = t[t.length - 1] || null;
-      at = Date.parse(last?.ts || '') || fs.statSync(transcript).mtimeMs;
+      at = Date.parse(last?.ts || '') || c?.mtimeMs || 0;
     } catch { /* unreadable */ }
     out.push({
       sessionId: s.sessionId,
@@ -482,15 +610,20 @@ function buildMarkdown(all, { name, cwd, agent = 'Claude' }) {
 // Writes the session's document; returns its path, or null if there is nothing to read.
 // One file per session, so reopening a session replaces its document.
 function writeSessionDoc({ transcript, sessionId, name, cwd, session }) {
-  const entries = readEntries(transcript);
-  const all = turns(entries);
+  const c = transcriptState(transcript);
+  if (!c) return null;
+  const all = transcriptTurns(c);
   if (!all.length) return null;
-  cwd = cwd || entries.findLast?.((e) => e.cwd)?.cwd;
+  cwd = cwd || c.cwd;
   name = displayName(transcript, session || (name ? { name } : null)) || name;
   sessionId = sessionId || path.basename(transcript, '.jsonl');
-  fs.mkdirSync(OUT_DIR, { recursive: true });
   const file = path.join(OUT_DIR, `session-${sessionId}.md`);
+  // Nothing new since the last time: the document is already written.
+  const key = [c.size, c.mtimeMs, name, cwd].join('\n');
+  if (c.doc?.key === key && c.doc.file === file && fs.existsSync(file)) return { file, last: all[all.length - 1] };
+  fs.mkdirSync(OUT_DIR, { recursive: true });
   fs.writeFileSync(file, buildMarkdown(all, { name, cwd }));
+  c.doc = { key, file };
   pruneCache();
   return { file, last: all[all.length - 1] };
 }
@@ -692,10 +825,28 @@ async function main(args) {
   console.log(`Opened in Glass Reader: "${firstLine(doc.last.prompt || doc.last.trigger || '', 60)}" (${wordCount(doc.last.text).toLocaleString()} words).`);
 }
 
+// Reads what the picker and Ctrl+Alt+C will need, so their first use is quick too.
+// For the reader process to call once it's up (and now and then: it's cheap when nothing changed).
+function warm() {
+  try { sessionSummaries(); } catch { /* nothing to warm */ }
+}
+
 module.exports = {
   liveSessions, sessionSummaries, docForSession, sessionForPids, focusedSessionWin, winTable,
   turns, buildMarkdown, main, launch, fail, IPC_PATH,
+  warm, keepWarm, growingFile, readRange, statOf, writeSessionDoc,
 };
+
+// Loaded by the reader itself (windows/reader.js, main.js), which runs for hours: read
+// ahead, and keep up now and then, so Ctrl+Alt+C finds the sessions read already.
+const inReader = () => !!require.main?.filename && [path.join(__dirname, '..', 'windows', 'reader.js'), path.join(__dirname, '..', 'main.js')]
+  .some((p) => path.resolve(require.main.filename).toLowerCase() === path.resolve(p).toLowerCase());
+function keepWarm(fn) {
+  if (!inReader()) return;
+  setTimeout(fn, 1500).unref();
+  setInterval(fn, 60000).unref();
+}
+keepWarm(warm);
 
 if (require.main === module) {
   const args = process.argv.slice(2);
