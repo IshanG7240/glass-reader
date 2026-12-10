@@ -899,19 +899,27 @@ body.fetching #stage, body.fetching #hud, body.fetching #welcome { visibility: h
 .sess.none { opacity: 0.5; }
 .sess .num { font: 600 12px/1.6 var(--ui); color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 .sess .main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.sess .name { font-size: 15.5px; font-weight: 620; color: var(--fg-strong); white-space: nowrap; overflow: hidden; }
-.sess .meta { font-size: 12px; color: var(--fg-faint); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-/* Picker labels, all one weight: what it is (a coloured dot), where it's from, its state. */
-.sess .tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; font: 540 11px/1.6 var(--ui); letter-spacing: 0.01em; border: 1px solid var(--panel-line); background: var(--panel); color: var(--fg-dim); white-space: nowrap; }
-.sess .tag.kind i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.sess .tag.k-file i { background: #2f6fc4; }
-.sess .tag.k-claude i { background: #c2602f; }
-.sess .tag.k-codex i { background: #1f8a5c; }
-body.dark .sess .tag.k-file i { background: #8ec5ff; }
-body.dark .sess .tag.k-claude i { background: #f0a77e; }
-body.dark .sess .tag.k-codex i { background: #8fd9b6; }
-.sess .tag.now { color: var(--fg); border-color: var(--fg-faint); }
-.sess .tag.state { font-style: italic; }
+.sess .name { font-size: 17px; font-weight: 620; color: var(--fg-strong); white-space: nowrap; overflow: hidden; }
+.sess .meta { font-size: 12.5px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Where it's from (VS Code, Terminal, ChatGPT app…), the line's one strong word. */
+.sess .meta .src { color: var(--fg); font-weight: 640; }
+/* Picker rows: a mark for what it is, the title (its state at the right), one quiet line. */
+.sess .kmark { position: relative; width: 22px; height: 22px; margin-top: 2px; display: grid; place-items: center; border-radius: 7px; background: var(--panel); }
+.sess .kmark svg { width: 14px; height: 14px; }
+.sess .kmark.k-file { color: #2f6fc4; }
+.sess .kmark.k-claude { color: #c2602f; }
+.sess .kmark.k-codex { color: #1f8a5c; }
+body.dark .sess .kmark.k-file { color: #8ec5ff; }
+body.dark .sess .kmark.k-claude { color: #f0a77e; }
+body.dark .sess .kmark.k-codex { color: #8fd9b6; }
+/* The key that opens it (1–9), shown on the row you're on. */
+.sess .kmark em { position: absolute; right: -5px; bottom: -5px; font: 650 9.5px/14px var(--ui); font-style: normal; min-width: 14px; text-align: center; border-radius: 7px; background: var(--hud-bg); color: var(--fg-dim); border: 1px solid var(--panel-line); opacity: 0; }
+.sess .kmark em:empty { display: none; }
+.sess.sel .kmark em { opacity: 1; }
+.sess .top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sess .top .name { flex: 1; min-width: 0; }
+.sess .state { flex: none; font: 560 11.5px/1 var(--ui); color: var(--fg-dim); }
+.sess .state.now { color: var(--accent); }
 #picker-tabs { display: flex; gap: 4px; margin: -4px 12px 12px; }
 #picker-tabs button {
   border: 1px solid transparent; background: transparent; color: var(--fg-dim); cursor: pointer;
@@ -919,7 +927,7 @@ body.dark .sess .tag.k-codex i { background: #8fd9b6; }
 }
 #picker-tabs button:hover { color: var(--fg); }
 #picker-tabs button.on { background: var(--panel); border-color: var(--panel-line); color: var(--fg); }
-.sess .prompt { font-size: 13px; color: var(--fg-dim); opacity: 0.8; overflow: hidden; white-space: nowrap; }
+.sess .prompt { font-size: 12px; color: var(--fg-dim); opacity: 0.8; overflow: hidden; white-space: nowrap; }
 /* Too long for the row: fade out at the end rather than cut off with "…". */
 .sess .name, .sess .prompt {
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
