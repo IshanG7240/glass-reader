@@ -283,6 +283,70 @@ function chatgptShared() {
 <script nonce="${NONCE}">window.__reactRouterContext.streamController.enqueue(${JSON.stringify(turbo(data))});</script>`);
 }
 
+// ---------- A shared link as ChatGPT serves it since late 2026 ----------
+// The page's stream holds only the sidebar; the conversation comes from
+// /backend-api/share/<id>, which wants your sign-in. Its prompt is from the desktop app
+// (a context block, then "## My request:"), with a picture attached; the answer draws
+// with JSX inside <svg> (templates, React attribute names) and has a small simulator.
+const CHATGPT_SHARE2_ID = '6b19aaaa-1111-2222-3333-444455556666';
+const DRAWN_ANSWER = `Here is the architecture, drawn.
+
+<box border padding={3}>
+  <svg viewBox="0 0 340 90" width="100%">
+    {#each ["Database","Durable jobs","Object storage"] as t,i}
+      <rect x={5+i*113} y="20" width="104" height="37" rx="5" stroke="#64748b" fill="#64748b" fillOpacity=".08"/>
+      <text x={57+i*113} y="42" fontSize="10" textAnchor="middle" fill="currentColor">{t}</text>
+    {/each}
+  </svg>
+  <caption>Shared persistence infrastructure</caption>
+</box>
+
+Now try the simulator.
+
+{@body const [tasks,setTasks]=DIL.useState(4)}
+{@body const total=Math.ceil(tasks/2)*10}
+<card gap={3}>
+  <title>Execution simulator</title>
+  <row><text size="sm">Number of tasks</text><spacer/>**{tasks}**</row>
+  <slider min={1} max={12} step={1} value={tasks} onChange={setTasks}/>
+  <segmented-control value={tasks} onChange={setTasks} options={[{"label":"Few","value":2},{"label":"Many","value":8}]}/>
+  <svg viewBox={\`0 0 320 \${tasks*21+6}\`} width="100%">
+    {#each Array.from({length:tasks}) as _,i}
+      <rect x={57+Math.floor(i/2)*10/total*255} y={i*21+3} width={255*10/total-2} height="16" rx="3" fill="#0d9488" fillOpacity=".35"/>
+    {/each}
+  </svg>
+  <title size="2xl">{total} seconds</title>
+</card>
+
+Two workers finish four tasks in about twenty seconds; more tasks take longer, more workers less.`;
+const DESKTOP_PROMPT = `<in-app-browser-context source="ambient-ui-state">
+This block is automatically supplied ambient UI state, not part of the user's request.
+- Current URL: https://example.com/board
+</in-app-browser-context>
+
+## My request:
+# Kyros — engineering brief
+
+## Goals
+
+- Read documents in the background
+- Answer questions at once`;
+function chatgptShareApi(u, header) {
+  if (!/^Bearer \S/.test(header('authorization') || '')) return { __status: 401 };
+  const mapping = { root: { message: null, parent: null } };
+  let parent = 'root';
+  const add = (id, message) => { mapping[id] = { id, parent, message: { id, ...message } }; parent = id; };
+  add('s1', { author: { role: 'system' }, content: { content_type: 'text', parts: [''] }, metadata: { is_visually_hidden_from_conversation: true } });
+  add('u1', { author: { role: 'user' }, content: { content_type: 'multimodal_text', parts: [
+    { content_type: 'image_asset_pointer', asset_pointer: `sediment://file_board1?shared_conversation_id=${CHATGPT_SHARE2_ID}` }, DESKTOP_PROMPT] } });
+  add('r1', { author: { role: 'assistant' }, recipient: 'all', content: { content_type: 'reasoning_recap', content: 'Thought for 4s' } });
+  add('a1', { author: { role: 'assistant' }, recipient: 'all', channel: 'final', content: { content_type: 'text', parts: [DRAWN_ANSWER] } });
+  return { title: 'Kyros, drawn', current_node: parent, mapping, conversation_id: CHATGPT_SHARE2_ID, linear_conversation: [] };
+}
+const chatgptShareApiPage = () => html('Kyros, drawn | ChatGPT', `<main><h1>Kyros, drawn</h1></main>
+<script nonce="${NONCE}">window.__reactRouterContext = { streamController: { enqueue() {} } };</script>
+<script nonce="${NONCE}">window.__reactRouterContext.streamController.enqueue(${JSON.stringify(turbo({ loaderData: { 'routes/_conversation': { sidebarHistory: { items: [] } } }, actionData: null, errors: null }))});</script>`);
+
 // ---------- ChatGPT when its API won't answer: read from the page itself ----------
 const CHATGPT_DOM_ID = '6731f0aa-0000-1111-2222-333344445555';
 const gptDomTurn = (i) => `<article data-testid="conversation-turn-${i * 2 + 1}"><div data-message-author-role="user" data-message-id="u${i}">
@@ -310,6 +374,8 @@ exports.sites = {
 <script nonce="${NONCE}">fetch('/backend-api/search/images?q=' + encodeURIComponent('matrix') + '&n=3');</script>`) },
       { match: /^\/c\//, body: html('Eigenvalues, intuitively | ChatGPT', transcript(8)) },
       { match: new RegExp(`^/share/${CHATGPT_SHARE_ID}`), body: chatgptShared },
+      { match: new RegExp(`^/share/${CHATGPT_SHARE2_ID}`), body: chatgptShareApiPage },
+      { match: new RegExp(`^/backend-api/share/${CHATGPT_SHARE2_ID}$`), body: chatgptShareApi },
       { match: /^\/api\/auth\/session$/, body: { accessToken: 'test-token' } },
       { match: new RegExp(`^/backend-api/conversation/${CHATGPT_DOM_ID}$`), body: { __status: 401 } },
       { match: new RegExp(`^/backend-api/conversation/${CHATGPT_IMG_ID}$`), body: chatgptImageConversation },
@@ -332,6 +398,12 @@ exports.sites = {
     routes: [
       { match: /^\/chat\//, body: html('Eigenvalues, intuitively - Claude', transcript(8)) },
       { match: /^\/api\/organizations$/, body: [{ uuid: ORG, capabilities: ['chat'] }] },
+      // Your chats, newest first (the Claude desktop app's chat is found by its title).
+      { match: /^\/api\/organizations\/[\w-]+\/chat_conversations$/, body: (u) => (u.searchParams.get('offset') > 0 ? [] : [
+        { uuid: '0b1c2d3e-0000-6172-8394-a5b6c7d8e9f0', name: 'Shopping list', updated_at: '2026-01-03T10:00:00Z' },
+        { uuid: CLAUDE_ID, name: 'Eigenvalues, intuitively', updated_at: '2026-01-02T10:00:00Z' },
+        { uuid: '0b1c2d3e-1111-6172-8394-a5b6c7d8e9f0', name: 'Eigenvalues, intuitively', updated_at: '2025-12-01T10:00:00Z' },
+      ]) },
       { match: /^\/api\/organizations\/[\w-]+\/chat_conversations\/[\w-]+$/, body: claudeConversation },
     ],
   },
@@ -351,10 +423,22 @@ exports.pages = {
   'chatgpt-images': `https://chatgpt.com/c/${CHATGPT_IMG_ID}`,
   'chatgpt-page': `https://chatgpt.com/c/${CHATGPT_DOM_ID}`,
   'chatgpt-share': `https://chatgpt.com/share/${CHATGPT_SHARE_ID}`,
+  'chatgpt-share-api': `https://chatgpt.com/share/${CHATGPT_SHARE2_ID}`,
 };
 // Pictures the reader should show (at least).
-exports.expectImages = { 'chatgpt-images': 6, 'chatgpt-share': 1 };
+exports.expectImages = { 'chatgpt-images': 6, 'chatgpt-share': 1, 'chatgpt-share-api': 3 };
 // Blocks of a type the reader should make (at least): ChatGPT's cards, rows, grids, quiz
 // and poll as "ui" blocks; its code block kept; the inline drawing as a picture.
 exports.expectTypes = { 'chatgpt-share': { ui: 5, code: 1, img: 2 } };
-exports.expectTurns = { chatgpt: QUESTIONS.length, claude: QUESTIONS.length, gemini: QUESTIONS.length, 'chatgpt-images': 4, 'chatgpt-page': 5, 'chatgpt-share': 1 };
+// Chats opened in a desktop app, read through the extension (as the reader asks for them).
+// By title, the newest chat with that title is the one.
+exports.appChats = {
+  'claude-app-id': { claude: { id: CLAUDE_ID, title: 'Eigenvalues, intuitively' }, title: 'Eigenvalues, intuitively', url: CLAUDE_ID, turns: QUESTIONS.length },
+  'claude-app-title': { claude: { id: '', title: 'Eigenvalues, intuitively' }, title: 'Eigenvalues, intuitively', url: CLAUDE_ID, turns: QUESTIONS.length },
+  'claude-app-missing': { claude: { id: '', title: 'No such chat' }, error: /No Claude chat called/ },
+};
+exports.expectTurns = { chatgpt: QUESTIONS.length, claude: QUESTIONS.length, gemini: QUESTIONS.length, 'chatgpt-images': 4, 'chatgpt-page': 5, 'chatgpt-share': 1, 'chatgpt-share-api': 1 };
+// What the first prompt's heading should say (not the app's wrapper around it).
+exports.expectHead = { 'chatgpt-share-api': 'Kyros — engineering brief' };
+// Text the reader should show (a widget as it first appears).
+exports.expectText = { 'chatgpt-share-api': ['20 seconds', 'Goals'] };

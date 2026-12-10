@@ -260,7 +260,13 @@ async function extract() {
       const head = h || (t.images?.length ? 'Image' : `${name}’s answer`);
       if (i) parts.push('---');
       parts.push(`<h2 id="gr-turn-${i + 1}">${esc(head)}</h2>`);
-      if (rest.trim()) parts.push(rest.split('\n').map((l) => '> ' + l).join('\n'));
+      // Quoted as written, but a pasted document's "# Title" is a bold line there, not a
+      // heading (it would outrank the prompts themselves).
+      let fence = false;
+      if (rest.trim()) parts.push(rest.split('\n').map((l) => {
+        if (/^\s*(`{3,}|~{3,})/.test(l)) fence = !fence;
+        return '> ' + (fence ? l : l.replace(/^\s*#{1,6}\s+(.*?)\s*#*\s*$/, (_, t) => (t ? `**${t}**` : '')));
+      }).join('\n'));
       for (const src of t.images || []) parts.push(`![Your image](${src})`);
       if (t.answers.length) parts.push(t.answers.map(demote).join('\n\n---\n\n'));
       for (const x of t.extras || []) parts.push(x);
@@ -290,7 +296,7 @@ async function extract() {
 
   // A small, safe JavaScript expression reader for those templates (no eval: the chat
   // sites forbid it, and nothing here should be able to do anything but compute).
-  const NOPE = Symbol('unknown'), STATE = Symbol('state');
+  const NOPE = Symbol('unknown'), STATE = Symbol('state'), INIT = Symbol('initial');
   const OWN = new WeakSet(), own = (f) => (OWN.add(f), f);
   const METHODS = new Set(['map', 'filter', 'reduce', 'some', 'every', 'find', 'findIndex', 'includes', 'indexOf', 'join', 'slice',
     'concat', 'flat', 'flatMap', 'at', 'keys', 'values', 'entries', 'toFixed', 'toUpperCase', 'toLowerCase', 'trim', 'split',
@@ -500,6 +506,17 @@ async function extract() {
   };
   const jsEval = (src, scope) => jsParse(src)(scope);
 
+  // The scope with state at what it starts as (useState(4) → 4), and what is computed
+  // from it. Only for drawings: a picture of the widget as it first appears. Everywhere
+  // else state stays unknown, so nothing that depends on a click is taken as given.
+  const initialView = (scope) => {
+    const init = scope[INIT];
+    if (!init) return scope;
+    const o = Object.create(scope);
+    for (const k of Object.keys(init)) if (scope[k] === STATE) o[k] = init[k];
+    return o;
+  };
+
   // {@body const x = …} / {@const …}: data, and React-style state (unknown until clicked).
   const runBody = (src, scope) => {
     const stmts = [];
@@ -514,8 +531,14 @@ async function extract() {
       if (!m) continue;
       const names = m[1].replace(/[[\]{}]/g, '').split(',').map((x) => x.split(':').pop().split('=')[0].trim()).filter(Boolean);
       const hook = /^(?:[\w$]+\.)?use([A-Z]\w*)\s*\(/.exec(m[2]);
+      const init = scope[INIT];
       if (hook) {
         names.forEach((n, i) => { scope[n] = i === 1 && /^(State|Reducer)$/.test(hook[1]) ? own(() => undefined) : STATE; });
+        // What it starts as (useState(4)): only drawings use it (see initialView).
+        if (init && hook[1] === 'State' && m[1][0] === '[') {
+          const open = hook.index + hook[0].length - 1, end = skipBalanced(m[2], open);
+          try { if (end > 0) init[names[0]] = jsEval(m[2].slice(open + 1, end - 1), initialView(scope)); } catch { /* no plain start value */ }
+        }
         continue;
       }
       try {
@@ -523,7 +546,10 @@ async function extract() {
         if (m[1][0] === '[') names.forEach((n, i) => { scope[n] = v?.[i]; });
         else if (m[1][0] === '{') names.forEach((n) => { scope[n] = v?.[n]; });
         else scope[names[0]] = v;
-      } catch { names.forEach((n) => { scope[n] = STATE; }); }
+      } catch {
+        names.forEach((n) => { scope[n] = STATE; });
+        if (init && /^[\w$]+$/.test(m[1])) { try { init[names[0]] = jsEval(m[2], initialView(scope)); } catch { /* depends on more than state */ } }
+      }
     }
   };
 
@@ -569,7 +595,7 @@ async function extract() {
   const VOID = new Set(['br', 'hr', 'img', 'wbr', 'input', 'source']);
   const UIBLOCK = /^(box|row|column|col|stack|hstack|vstack|grid|grid-item|list|card|radio-group|checkbox-group|section|group|container|carousel|tabs|tab|panel|callout|div|p|ul|ol|blockquote|center)$/i;
   const ITEM = /^(list-item|li|radio|checkbox|option|choice|step)$/i;
-  const DROP = /^(button|icon|spacer|input|textarea|select|svg|script|style|slider|switch|toggle|chart|video|audio|iframe)$/i;
+  const DROP = /^(button|icon|spacer|input|textarea|select|svg|script|style|slider|switch|toggle|chart|video|audio|iframe|segmented-control|segmented|toggle-group|stepper|number-input|date-picker|color-picker|dropdown|combobox)$/i;
   const attrOf = (attrs, k) => {
     const m = new RegExp(`(?:^|\\s)${k}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|\\{\\s*(?:"([^"]*)"|'([^']*)')\\s*\\})`).exec(attrs || '');
     return m ? m[1] ?? m[2] ?? m[3] ?? m[4] : null;
@@ -696,7 +722,9 @@ async function extract() {
     const para = (html) => (html.trim() ? `\n\n${html.trim()}\n\n` : '');
     const div = (kind, body, extra = '') => `\n\n<div${uiAttrs(kind, a, root, extra)}>\n\n${body.trim()}\n\n</div>\n\n`;
     if (UI_ROW.test(lo)) {
-      const cells = n.kids.map((k) => {
+      // Text next to text is one cell ("**{count}**" arrives as three pieces).
+      const kids = n.kids.reduce((xs, k) => { const l = xs[xs.length - 1]; if (k.t === 'text' && l?.t === 'text') xs[xs.length - 1] = { t: 'text', v: l.v + k.v }; else xs.push(k); return xs; }, []);
+      const cells = kids.map((k) => {
         const body = uiHtml(k, false, ctx).trim();
         const grow = k.t === 'tag' && UI_BOX.test(k.name) ? ' data-grow="1"' : '';
         return body && `<div data-ui="cell"${grow}>\n\n${body}\n\n</div>`;
@@ -765,6 +793,84 @@ async function extract() {
     return out.length ? '\n\n' + out.join('\n\n') + '\n\n' : '';
   };
 
+  // An inline drawing (<svg>) as ChatGPT writes it: often JSX, with React's attribute
+  // names (fillOpacity, textAnchor…, which SVG ignores) and templates inside it
+  // ({#each …}, x={5+i*87}, viewBox={`0 0 320 ${n*21}`}). Run them (state at its start
+  // value), give the attributes their SVG names, and return plain SVG; '' when something
+  // in it can't be worked out (a drawing with holes is worse than none).
+  const SVG_CAMEL = new Set(['viewBox', 'preserveAspectRatio', 'gradientUnits', 'gradientTransform', 'patternUnits', 'patternContentUnits',
+    'patternTransform', 'markerWidth', 'markerHeight', 'markerUnits', 'refX', 'refY', 'textLength', 'lengthAdjust', 'startOffset',
+    'stdDeviation', 'pathLength', 'clipPathUnits', 'maskUnits', 'maskContentUnits', 'filterUnits', 'primitiveUnits', 'spreadMethod',
+    'baseFrequency', 'numOctaves', 'kernelMatrix', 'tableValues', 'attributeName', 'repeatCount', 'keyTimes', 'keySplines', 'calcMode']);
+  const svgTokens = (src) => {
+    const toks = [];
+    let text = '';
+    const flush = () => { if (text) toks.push({ t: 'text', v: text }); text = ''; };
+    for (let i = 0; i < src.length;) {
+      if (src.startsWith('<!--', i)) { const e = src.indexOf('-->', i); i = e < 0 ? src.length : e + 3; continue; }
+      const m = src[i] === '<' && /^<(\/?)([A-Za-z][\w.:-]*)/.exec(src.slice(i, i + 80));
+      if (m) {
+        let j = i + m[0].length;
+        for (; j < src.length && src[j] !== '>'; j++) {
+          if (src[j] === '"' || src[j] === "'") { const e = src.indexOf(src[j], j + 1); if (e < 0) return null; j = e; } else if (src[j] === '{') { const e = skipBalanced(src, j); if (e < 0) return null; j = e - 1; }
+        }
+        if (j >= src.length) return null;
+        flush();
+        const self = src[j - 1] === '/';
+        toks.push({ t: 'tag', name: m[2], close: !!m[1], self, attrs: m[1] ? '' : src.slice(i + m[0].length, self ? j - 1 : j) });
+        i = j + 1;
+        continue;
+      }
+      if (src[i] === '{') {
+        const e = skipBalanced(src, i);
+        if (e < 0) return null;
+        const inner = src.slice(i + 1, e - 1);
+        flush();
+        toks.push(/^[#:/@]/.test(inner) ? { t: 'dir', v: inner.trim() } : { t: 'expr', v: inner });
+        i = e;
+        continue;
+      }
+      text += src[i++];
+    }
+    flush();
+    return toks;
+  };
+  const svgAttrs = (attrs) => {
+    let out = '';
+    for (const a of attrs.matchAll(/([^\s=/"'{}<>]+)(?:\s*=\s*("[^"]*"|'[^']*'|\{[\s\S]*?\}(?=\s|$)|[^\s"'{}<>]+))?/g)) {
+      let [, k, v = ''] = a;
+      if (/^on|^(key|ref|style)$/i.test(k) && (v.startsWith('{') || /^on/i.test(k))) continue; // handlers, React's own
+      if (v.startsWith('{')) return null; // a value that couldn't be worked out
+      if (k === 'className') k = 'class';
+      else if (k === 'xlinkHref') k = 'href';
+      else if (!SVG_CAMEL.has(k) && /[a-z][A-Z]/.test(k)) k = k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+      out += ` ${k}${v ? '=' + v : ''}`;
+    }
+    return out;
+  };
+  const svgDraw = (src, scope) => {
+    const toks = svgTokens(src);
+    if (!toks) return '';
+    const literal = new Set(toks.filter((t) => t.t === 'text'));
+    let flat;
+    try { flat = runTemplate(nestTemplate(toks), initialView(scope), false); } catch { return ''; }
+    let out = '';
+    for (const t of flat) {
+      if (t.t === 'text') {
+        if (t.v.includes('\u0003') || (!literal.has(t) && /^\{[\s\S]*\}$/.test(t.v))) return ''; // unknown, or a value left as code
+        out += literal.has(t) ? t.v : t.v.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+      } else if (t.t === 'tag') {
+        if (t.close) { out += `</${t.name}>`; continue; }
+        const a = svgAttrs(t.attrs || '');
+        if (a == null) return '';
+        out += `<${t.name}${a}${t.self ? '/>' : '>'}`;
+      } else if (t.t === 'expr' || t.t === 'dir') return ''; // a directive the template didn't run
+    }
+    if (/\{[#/:@][a-z]/.test(out)) return '';
+    // Shown as a picture, it doesn't get the page's font: ChatGPT draws its labels in sans.
+    return /^<svg\b[^>]*\bfont-family=/.test(out) ? out : out.replace(/^<svg\b/, '<svg font-family="system-ui, -apple-system, Segoe UI, sans-serif"');
+  };
+
   const uiToMd = (md, ctx = {}) => {
     if (!/<\/?[A-Za-z][\w.:-]*[\s/>]|\{[@#][a-z]/.test(md)) return md;
     // 1. Code and formulas aside, as placeholders.
@@ -781,8 +887,14 @@ async function extract() {
       i = j;
     }
     // A drawing (inline <svg>) stays whole, on its own, for the reader to show as a picture.
+    // It is drawn where the template reaches it (it can use the template's data), so for
+    // now it's a placeholder pointing at its source.
+    const drawings = new Map(); // placeholder index → the drawing's source
+    const scope = Object.create(GLOBALS);
+    scope[INIT] = {};
+    const draw = (src, sc) => { const d = svgDraw(src, sc); return d ? keep(d.replace(/\s*\n\s*/g, ' ')) : ''; };
     let s = noFence.join('\n')
-      .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, (m) => '\n\n' + keep(m.replace(/\s*\n\s*/g, ' ')) + '\n\n')
+      .replace(/<svg\b(?:[^>{]|\{[^}]*\})*>[\s\S]*?<\/svg>/gi, (m) => { const k = keep(''); drawings.set(+k.slice(1, -1), m); return '\n\n' + k + '\n\n'; })
       .replace(/(?<!\{\s*)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g, (m) => (/\n\s*\n/.test(m) ? m : keep(m))) // not a template string in an attribute={`…`}
       .replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/g, (m) => (/<[A-Za-z/]/.test(m) ? m : keep(m)))
       .replace(/\$(?![\s$])[^$\n]+?\$/g, (m) => (/<[A-Za-z/]|\{[@#/:]/.test(m) ? m : keep(m)));
@@ -794,6 +906,10 @@ async function extract() {
     const flush = () => { if (text) toks.push({ t: 'text', v: text }); text = ''; };
     for (let i = 0; i < s.length;) {
       const c = s[i];
+      if (c === '\u0001') {
+        const m = /^\u0001(\d+)\u0002/.exec(s.slice(i, i + 12));
+        if (m && drawings.has(+m[1])) { flush(); toks.push({ t: 'svg', fill: (sc) => draw(drawings.get(+m[1]), sc) }); i += m[0].length; continue; }
+      }
       if (c === '<') {
         const tag = scanTag(s, i);
         if (tag) { flush(); tag.own = /(^|\n)[ \t]*$/.test(s.slice(Math.max(0, i - 200), i)) || i === 0; toks.push(tag); i = tag.end; continue; }
@@ -812,7 +928,7 @@ async function extract() {
     flush();
 
     // 3. Templates: run them.
-    const flat = TPL ? runTemplate(nestTemplate(toks), Object.create(GLOBALS), false) : toks;
+    const flat = TPL ? runTemplate(nestTemplate(toks), scope, false) : toks.map((t) => (t.t === 'svg' ? { t: 'text', v: t.fill(scope) } : t));
 
     // 4. Tags → a tree → Markdown.
     const root = { kids: [] }, stack = [root];
@@ -932,6 +1048,7 @@ async function extract() {
     const val = (src) => { try { return { v: jsEval(src, scope) }; } catch (e) { if (strict) throw NOPE; return e === NOPE ? { nope: true } : null; } };
     for (const n of nodes) {
       if (n.t === 'text') out.push(n);
+      else if (n.t === 'svg') out.push({ t: 'text', v: n.fill(scope) }); // a drawing, with the data it's drawn from
       else if (n.t === 'tag') {
         if (n.close || !/=\s*\{/.test(n.attrs)) { out.push(n); continue; }
         // Attribute values the loop knows (label={opt}) become plain strings.
@@ -949,7 +1066,10 @@ async function extract() {
         }
         out.push({ ...n, attrs: a });
       } else if (n.t === 'expr') {
-        const r = val(n.v);
+        let r = val(n.v);
+        // A value shown as text ({count}): what it starts as, like the drawings. (Whether
+        // something is shown at all, {#if}, still never assumes a click.)
+        if (r?.nope && scope[INIT]) { try { r = { v: jsEval(n.v, initialView(scope)) }; } catch { /* still unknown */ } }
         if (r?.nope) out.push({ t: 'text', v: '\u0003' });
         else if (r) out.push({ t: 'text', v: show(r.v) });
         else if (!/[.([]/.test(n.v)) out.push({ t: 'text', v: `{${n.v}}` }); // braces in prose
@@ -1060,8 +1180,14 @@ async function extract() {
       const api = (u) => fetch(u, { credentials: 'include', headers: auth });
       let j;
       if (shared) {
-        j = await sharedConversation();
-        if (!j) throw new Error('share: no conversation in the page');
+        // Newer share pages no longer carry the conversation (their stream has only the
+        // sidebar): then ask for it, as the page itself does, with your sign-in if any.
+        try { j = await sharedConversation(); } catch { /* no stream, or not one we read */ }
+        if (!j?.mapping) {
+          const r = await api(`/backend-api/share/${gpt[2]}`);
+          if (r.ok) j = await r.json();
+        }
+        if (!j?.mapping) throw new Error('share: no conversation in the page');
       } else {
         const r = await api(`/backend-api/conversation/${gpt[2]}`);
         if (!r.ok) throw new Error('api ' + r.status);
@@ -1106,13 +1232,29 @@ async function extract() {
           .replace(/【[^【】\n]{0,80}†[^【】\n]{0,80}】/g, '') // the older form: 【4†source】
           .replace(/\b(?:cite|filecite|navlist|image_group)(?:turn\d+[a-z]+\d+)+/g, ''); // markers whose characters were lost
       };
+      // What you typed, without what the app put around it: the desktop app starts a
+      // prompt with context blocks (<in-app-browser-context …>…</in-app-browser-context>,
+      // what the side browser shows), then "## My request:" and your words.
+      const ownWords = (t) => {
+        const s = t.replace(/^\s*(?:<([a-z][\w-]*[-_]context)\b[^>]*>[\s\S]*?<\/\1>\s*)+/i, '');
+        if (s === t) return t;
+        return s.replace(/^\s*#{1,6}[ \t]*My request:?[ \t]*\n/i, '').trim();
+      };
       const textOf = (m) => unmark(m?.content?.content_type === 'text' || m?.content?.content_type === 'multimodal_text'
         ? (m.content.parts || []).filter((p) => typeof p === 'string').join('\n\n') : '', m).trim();
       // Pictures ChatGPT looked up while drawing an answer are only on the page: the
       // answer's own pictures, in order, for its picture components to use.
+      // A message on the page: data-message-id, or since ChatGPT's late-2026 redesign
+      // data-chatgpt-selection-message-id / data-dil-source-message-id.
+      const msgEl = (id) => {
+        if (!id) return null;
+        try {
+          const q = CSS.escape(id);
+          return document.querySelector(`[data-message-id="${q}"], [data-chatgpt-selection-message-id="${q}"], [data-dil-source-message-id="${q}"]`);
+        } catch { return null; }
+      };
       const pageImages = (id) => {
-        let el = null;
-        try { el = id && document.querySelector(`[data-message-id="${CSS.escape(id)}"]`); } catch { /* no such message */ }
+        const el = msgEl(id);
         if (!el) return [];
         const seen = new Set();
         return [...el.querySelectorAll('img')].filter((img) => {
@@ -1137,8 +1279,7 @@ async function extract() {
         for (const l of looks) {
           l.imgs = pageImages(l.id);
           if (l.imgs.length >= l.want.length || Date.now() > until) continue;
-          let el = null;
-          try { el = document.querySelector(`[data-message-id="${CSS.escape(l.id)}"]`); } catch { /* none */ }
+          const el = msgEl(l.id);
           if (!el) continue;
           for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight + 10 && !scrollers.has(p)) scrollers.set(p, p.scrollTop);
           el.scrollIntoView({ block: 'center' });
@@ -1248,7 +1389,7 @@ async function extract() {
         const role = m.author?.role, to = m.recipient || 'all';
         if (role === 'user') {
           if (m.metadata?.is_visually_hidden_from_conversation) continue;
-          const t = textOf(m), imgs = imagesOf(m);
+          const t = ownWords(textOf(m)), imgs = imagesOf(m);
           if (!t && !imgs.length) continue;
           turns.push({ prompt: t, answers: [], images: [] });
           imgs.forEach((p) => pending.push([turns.length - 1, 'images', p]));
@@ -1294,8 +1435,13 @@ async function extract() {
       } catch { /* the replayed versions will do */ }
       // Images: fetched here (they need your sign-in) and passed on as data, within a few seconds.
       const fetchImg = async (ptr) => {
-        const id = String(ptr).replace(/^[\w-]+:\/\//, '');
-        const urls = [`/backend-api/files/download/${id}?conversation_id=${conv}&inline=false`, `/backend-api/files/${id}/download`];
+        // sediment://file_…, in a shared chat sediment://file_…?shared_conversation_id=…
+        const [id, q = ''] = String(ptr).replace(/^[\w-]+:\/\//, '').split('?');
+        const qs = new URLSearchParams(q);
+        if (shared) qs.set('shared_conversation_id', qs.get('shared_conversation_id') || gpt[2]);
+        else qs.set('conversation_id', conv);
+        qs.set('inline', 'false');
+        const urls = [`/backend-api/files/download/${id}?${qs}`, `/backend-api/files/${id}/download${shared ? `?shared_conversation_id=${encodeURIComponent(qs.get('shared_conversation_id'))}` : ''}`];
         if (!/^sediment:/.test(ptr)) urls.reverse();
         for (const u of urls) {
           try {
@@ -1407,9 +1553,17 @@ async function extract() {
 
   // 1b. AI chats (ChatGPT, Claude, Gemini): the whole conversation, each prompt a heading
   // (like Claude Code sessions), not the one reply Readability would pick.
+  // ChatGPT: data-message-author-role, or since its late-2026 redesign the prompt's
+  // bubble and the answer's text (data-user-message-bubble / data-markdown-text-style).
+  const GPT_DOM = {
+    msg: '[data-message-author-role], [data-user-message-bubble], [data-markdown-text-style="assistant-message"]',
+    role: (n) => n.getAttribute('data-message-author-role') || (n.matches('[data-user-message-bubble]') ? 'user' : 'assistant'),
+    body: (n) => n.querySelector('.markdown') || n,
+    name: 'ChatGPT',
+  };
   const CHATS = {
-    'chatgpt.com': { msg: '[data-message-author-role]', role: (n) => n.getAttribute('data-message-author-role'), body: (n) => n.querySelector('.markdown') || n, name: 'ChatGPT' },
-    'chat.openai.com': { msg: '[data-message-author-role]', role: (n) => n.getAttribute('data-message-author-role'), body: (n) => n.querySelector('.markdown') || n, name: 'ChatGPT' },
+    'chatgpt.com': GPT_DOM,
+    'chat.openai.com': GPT_DOM,
     'claude.ai': { msg: '[data-testid="user-message"], [data-is-streaming], .font-claude-response, .font-claude-message', role: (n) => (n.matches('[data-testid="user-message"]') ? 'user' : 'assistant'), body: (n) => n, name: 'Claude' },
     'gemini.google.com': { msg: 'user-query, model-response', role: (n) => (n.localName === 'user-query' ? 'user' : 'assistant'), body: (n) => n.querySelector('.query-text, message-content') || n, name: 'Gemini' },
   };

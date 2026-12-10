@@ -22,6 +22,7 @@ const FONTS = {
 const THEMES = {
   glass: 'Glass', studio: 'Studio', frost: 'Frost', clear: 'Clear',
   daylight: 'Daylight', paper: 'Paper', lamp: 'Lamp', dusk: 'Dusk', night: 'Night', lightsout: 'Lights out',
+  ocean: 'Ocean', forest: 'Forest', plum: 'Plum', sand: 'Sand', mint: 'Mint', rose: 'Rose',
 };
 // The room each one is made for, shown when you switch (see the notes in styles.css).
 const THEME_ROOM = {
@@ -33,8 +34,11 @@ const THEME_ABOUT = {
   glass: api?.inPage ? 'the page behind, blurred' : 'your desktop behind, blurred',
   clear: 'see-through, darkened', frost: 'see-through, light',
   studio: 'a spotlit dark stage; text fades at the edges',
+  ocean: 'deep navy, aqua accents', forest: 'deep green, sage accents', plum: 'aubergine, rose accents',
+  sand: 'warm sand, teal accents', mint: 'pale mint, green ink', rose: 'blush page, burgundy accents',
 };
-const FULL = 160; // measure value meaning "use the full screen width"
+const FULL = 1000; // measure value meaning "use the full screen width"
+const MAX_MEASURE = 240; // widest set width; zoomed-out text fits a lot per line
 const DEFAULTS = { mode: 'column', font: 'sans', size: 20, measure: 76, leadAdj: 0, theme: 'studio', align: 'left', para: 'space', wpm: 240, hud: false };
 
 // Settings and notes are yours everywhere, not per page: where the reader runs inside web
@@ -50,6 +54,9 @@ const store = {
   },
 };
 const S = { ...DEFAULTS, ...store.get('gr:settings', {}) };
+// "Full" used to be stored as 160 (the old widest set width was 120).
+if (S.measure === 160 && !S.measure2) S.measure = FULL;
+S.measure2 = true;
 const saveSettings = () => store.set('gr:settings', S);
 
 // back / fwd: the documents before and after this one (⌫ and ⇧⌫, like a browser's).
@@ -60,9 +67,10 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---------- typography: line height follows size and width ----------
 
+// Characters per line as shown: the set width, or what fits on screen if that's less.
 function charsPerLine() {
-  if (S.measure < FULL) return S.measure;
-  return Math.round((innerWidth - 96) / (S.size * 0.5));
+  const fits = Math.round((innerWidth - 96) / (S.size * 0.5));
+  return S.measure < FULL ? Math.min(S.measure, fits) : fits;
 }
 function autoLead() {
   const cpl = Math.min(charsPerLine(), 140);
@@ -162,7 +170,7 @@ function diagramHTML(b) {
 
 // ---------- Mermaid diagrams (drawn in the reader's own colours) ----------
 
-const DARK_THEMES = new Set(['glass', 'studio', 'clear', 'night', 'dusk', 'lightsout']);
+const DARK_THEMES = new Set(['glass', 'studio', 'clear', 'night', 'dusk', 'lightsout', 'ocean', 'forest', 'plum']);
 const isDark = () => DARK_THEMES.has(S.theme);
 let mermaidP = null;
 async function renderDiagrams(doc) {
@@ -834,7 +842,7 @@ function change(fn, msg, relayout = true) {
 }
 const cycle = (list, v) => list[(list.indexOf(v) + 1) % list.length];
 const leadMsg = () => `Line height ${autoLead().toFixed(2)}${S.leadAdj ? ` (auto ${S.leadAdj > 0 ? '+' : ''}${S.leadAdj.toFixed(2)})` : ' (auto)'}`;
-const measureMsg = () => (S.measure >= FULL ? 'Full width' : `~${S.measure} characters per line${S.measure < 45 ? ' · short' : S.measure > 90 ? ' · long lines' : ''}`) + ` · line height ${autoLead().toFixed(2)}`;
+const measureMsg = () => (S.measure >= FULL ? 'Full width' : `~${S.measure} characters per line${S.measure < 45 ? ' · short' : S.measure > 90 ? ' · long lines' : ''}${S.measure * chPx() > innerWidth - 96 ? ' · wider than the screen at this size' : ''}`) + ` · line height ${autoLead().toFixed(2)}`;
 function changeWpm(d) {
   S.wpm = clamp(S.wpm + d, 80, 900);
   saveSettings();
@@ -846,8 +854,9 @@ function changeWpm(d) {
 const ACT = {
   'size-': () => change(() => { S.size = clamp(S.size - 1, 12, 48); }, () => `Text ${S.size}px · line height ${autoLead().toFixed(2)}`),
   'size+': () => change(() => { S.size = clamp(S.size + 1, 12, 48); }, () => `Text ${S.size}px · line height ${autoLead().toFixed(2)}`),
-  'measure-': () => change(() => { S.measure = S.measure >= FULL ? 120 : clamp(S.measure - 4, 36, 120); }, measureMsg),
-  'measure+': () => change(() => { S.measure = S.measure >= 120 ? FULL : clamp(S.measure + 4, 36, 120); }, measureMsg),
+  // Steps of 4 up to 120 characters, then 8 up to 240, then Full.
+  'measure-': () => change(() => { S.measure = S.measure >= FULL ? MAX_MEASURE : clamp(S.measure - (S.measure > 120 ? 8 : 4), 36, MAX_MEASURE); }, measureMsg),
+  'measure+': () => change(() => { S.measure = S.measure >= MAX_MEASURE ? FULL : clamp(S.measure + (S.measure >= 120 ? 8 : 4), 36, MAX_MEASURE); }, measureMsg),
   'lead-': () => change(() => { S.leadAdj = clamp(+(S.leadAdj - 0.05).toFixed(2), -0.5, 0.7); }, leadMsg),
   'lead+': () => change(() => { S.leadAdj = clamp(+(S.leadAdj + 0.05).toFixed(2), -0.5, 0.7); }, leadMsg),
   font: () => change(() => { S.font = cycle(Object.keys(FONTS), S.font); }, () => FONTS[S.font][1]),
@@ -982,7 +991,9 @@ async function loadDoc(doc, f, nav = null) {
   st.total = acc || 1;
   st.heads = doc.blocks.flatMap((b, i) => (/^h[1-3]$/.test(b.type) ? [i] : []));
   st.pos = clamp(store.get('gr:pos:' + st.key, 0), 0, doc.blocks.length - 1);
-  const fromClaude = /[\\/]glass-reader[\\/]claude[\\/]/.test(f.path || '');
+  // A Claude Code session or a Codex thread (documents the app writes for them).
+  const agent = { claude: 'Claude', codex: 'Codex' }[/[\\/]glass-reader[\\/](claude|codex)[\\/]/.exec(f.path || '')?.[1]] || '';
+  const fromClaude = !!agent;
   // A Claude conversation opens at its latest prompt; earlier turns are above it.
   // So does a chat captured from the browser (ChatGPT, Claude, Gemini).
   const isChat = fromClaude || (/[\\/]glass-reader[\\/]captures[\\/]/.test(f.path || '') && doc.blocks.some((b) => b.anchor?.startsWith('gr-turn')));
@@ -1003,7 +1014,7 @@ async function loadDoc(doc, f, nav = null) {
     const n = doc.blocks.filter((b) => b.anchor?.startsWith('gr-turn')).length;
     const back = st.back.length && !nav;
     toast(n > 1 ? `Latest answer · ${n - 1} earlier above${back ? ' · Backspace goes back' : ''}`
-      : back ? `${fromClaude ? 'Claude’s answer' : 'The answer'} · Backspace returns to what you were reading` : fromClaude ? 'Claude’s answer' : 'The answer');
+      : back ? `${agent ? `${agent}’s answer` : 'The answer'} · Backspace returns to what you were reading` : agent ? `${agent}’s answer` : 'The answer');
   }
   else if (nav) toast(`${nav === 'back' ? '←' : '→'} ${doc.title}`);
   else if (st.pos > 0) toast(`Resumed at ${Math.round(st.cum[st.pos] / st.total * 100)}%`);
@@ -1022,10 +1033,12 @@ function historyEntry(doc, f, isChat, fromClaude) {
   const path = api?.inPage ? null : f.path || null; // in a web page, "paths" are only labels
   if (!url && !path) return null;
   const captured = /[\\/]glass-reader[\\/]captures[\\/]/.test(f.path || '');
-  const session = fromClaude ? /session-([\w-]+)\.md$/.exec(f.path)?.[1] || null : null;
+  // Its session, to open again (a Codex thread's id is "codex:<thread>").
+  const thread = fromClaude ? /[\\/]thread-([\w-]+)\.md$/.exec(f.path)?.[1] : null;
+  const session = fromClaude ? (thread ? 'codex:' + thread : /session-([\w-]+)\.md$/.exec(f.path)?.[1] || null) : null;
   const kind = fromClaude ? 'claude' : isChat ? 'chat' : captured || url ? 'page' : 'file';
   const host = url ? hostOf(url) : '';
-  const site = fromClaude ? 'Claude Code' : SITES[host] || host
+  const site = fromClaude ? (thread ? 'Codex' : 'Claude Code') : SITES[host] || host
     || (captured ? (isChat ? 'Chat' : 'Web page') : (f.name.match(/\.(\w+)$/)?.[1] || '').toUpperCase());
   // A capture's file is new each time on a phone; the chat itself is the same one.
   const id = url || (session ? 'claude:' + session : captured ? `${kind}:${doc.title}` : path);
@@ -1093,19 +1106,34 @@ const ago = (t) => {
   const h = Math.round(m / 60);
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 };
-function showPicker(list) {
-  picker.list = list || [];
+// The list: running sessions and recent threads, or { title, items }: what one app's
+// window has open (VS Code: its files, Claude Code sessions, Codex threads).
+function showPicker(data) {
+  const titled = data && !Array.isArray(data);
+  picker.list = (titled ? data.items : data) || [];
   picker.sel = 0;
+  $('#picker-title').textContent = titled ? `Open in ${data.title || 'that window'}` : 'Claude Code and Codex';
   const box = $('#picker-list');
   box.innerHTML = '';
-  if (!picker.list.length) box.innerHTML = '<p class="empty">No Claude Code sessions are running.</p>';
+  if (!picker.list.length) box.innerHTML = '<p class="empty">No Claude Code sessions are running, and no Codex threads from the last few days.</p>';
   picker.list.forEach((s, i) => {
     const b = document.createElement('button');
-    b.className = 'sess' + (s.words ? '' : ' none');
-    const meta = [s.project !== s.name && s.project, s.where, s.status === 'busy' ? 'working…' : '', ago(s.at)].filter(Boolean).join(' · ');
+    const file = s.kind === 'file';
+    b.className = 'sess' + (s.words || file ? '' : ' none');
+    // Labels: what it is, where it's from, and its state; then plain details.
+    const kind = s.kind || (String(s.sessionId).startsWith('codex:') ? 'codex' : 'claude');
+    const what = file ? (s.preview ? 'Markdown preview' : 'File') : kind === 'codex' ? 'Codex' : 'Claude Code';
+    const tags = [
+      `<span class="tag k-${kind}">${esc(what)}</span>`,
+      s.where ? `<span class="tag from">${esc(s.where)}</span>` : '',
+      s.active ? '<span class="tag now">Showing now</span>' : s.open ? '<span class="tag state">Open in a tab</span>' : '',
+      s.unsaved ? '<span class="tag state">Unsaved</span>' : '',
+      s.status === 'busy' ? '<span class="tag state">Working…</span>' : '',
+    ].join('');
+    const meta = [s.project !== s.name && s.project, ago(s.at)].filter(Boolean).join(' · ');
     b.innerHTML = `<span class="num">${i < 9 ? i + 1 : ''}</span>
-      <span class="main"><span class="name">${esc(s.name)}</span><span class="meta">${esc(meta)}</span>
-      <span class="prompt">${s.prompt ? esc(s.prompt) : s.words ? 'Claude’s answer' : 'No answers yet'}</span></span>
+      <span class="main"><span class="name">${esc(s.name)}</span><span class="meta">${tags}${meta ? `<span>${esc(meta)}</span>` : ''}</span>
+      <span class="prompt">${s.prompt ? esc(s.prompt) : file ? '' : s.words ? (String(s.sessionId).startsWith('codex:') ? 'Codex’s answer' : 'Claude’s answer') : 'No answers yet'}</span></span>
       <span class="words">${s.words ? s.words.toLocaleString() + ' words' : ''}</span>`;
     b.onclick = () => pickSession(i);
     b.onmousemove = () => { if (picker.sel !== i) { picker.sel = i; markPicker(); } };
@@ -1124,10 +1152,11 @@ function closePicker() { $('#picker').hidden = true; }
 async function pickSession(i) {
   const s = picker.list[i];
   if (!s) return;
-  if (!s.words) return toast('That session has no answers yet.', true);
+  if (!s.words && s.kind !== 'file') return toast('That session has no answers yet.', true);
   closePicker();
+  if (s.kind === 'file') setFetching(true);
   const err = await api.openClaude(s.sessionId);
-  if (err) toast(err, true);
+  if (err) { setFetching(false); toast(err, true); }
 }
 async function openPicker() {
   if (!api) return;

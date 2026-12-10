@@ -1,8 +1,8 @@
 {
   "name": "glass-reader",
   "displayName": "Glass Reader",
-  "description": "Lets Glass Reader's Ctrl+Alt+C read the file open in the editor.",
-  "version": "0.1.2",
+  "description": "Lets Glass Reader's Ctrl+Alt+C read what is open in the editor: files, Claude Code and Codex.",
+  "version": "0.3.0",
   "publisher": "local",
   "license": "ISC",
   "engines": { "vscode": "^1.80.0" },

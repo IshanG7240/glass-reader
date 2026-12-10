@@ -4,7 +4,8 @@
 // GNOME on Wayland won't tell apps which window has focus, so each app reports it
 // itself, in ~/.cache/glass-reader/focus/:
 //   kitty             kitty_focus_watcher.py   → the Claude Code session in that tab
-//   VS Code / Cursor  extension/vscode         → the open file (or the selection)
+//   VS Code / Cursor  extension/vscode         → a choice of what that window has open:
+//                                                its files, Claude Code sessions, Codex threads
 //   Brave / Chrome    extension/standalone     → the article, GitHub README, or selection
 // Records can be stale, so at the key press the apps with a socket are asked directly;
 // kitty's record is the fallback. VS Code
@@ -12,16 +13,21 @@
 // focused that we know → the Claude session picker.
 //
 // Usage:  read-focused.js [--print] [--from kitty|vscode|browser] [--name Edge]
+//                        [--chatgpt ID|- --title TITLE] [--claude ID|- --title TITLE]
 //   --print   write the document and print its path instead of opening it
 //   --from    ask that kind of app, the focused one first (Windows: the reader knows which
 //             window has focus and says so; also for testing)
 //   --name    that one, if it's there (Windows); also what to call it in messages
+//   --chatgpt a chat open in the ChatGPT desktop app: a connected browser reads it from
+//             chatgpt.com (by id, or '-' and --title to look it up by its title)
+//   --claude  the same for a chat open in the Claude desktop app, read from claude.ai
 
 const fs = require('node:fs');
 const os = require('node:os');
 const net = require('node:net');
 const path = require('node:path');
 const claude = require('./claude-to-reader.js');
+const codex = require('./codex-to-reader.js');
 
 const CACHE = path.join(os.homedir(), '.cache', 'glass-reader');
 const FOCUS_DIR = path.join(CACHE, 'focus');
@@ -190,6 +196,149 @@ function log(rec, r) {
   } catch { /* ignore */ }
 }
 
+// A capture as a file to open. A saved file the reader understands opens as itself:
+// relative images work and your place in it is remembered.
+const docFile = (r) => (r.kind === 'file' || (r.file && !r.dirty && !r.selection && READER_EXT.test(r.file)) ? r.file : writeDoc(r));
+
+// ---------- VS Code: everything that window has open ----------
+// A window can show several files, Claude Code sessions (its panel or terminals) and
+// Codex threads at once, and which one you mean is hard to guess, so the reader offers
+// them all, what you're looking at first. Entries use the picker's format; a file's id
+// is "vscode:" + which window and file, read only when you pick it.
+
+const norm = (x) => String(x || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const inFolder = (p, dir) => { const rel = path.relative(dir, p); return !rel.startsWith('..') && !path.isAbsolute(rel); };
+const choiceId = (o) => 'vscode:' + Buffer.from(JSON.stringify(o)).toString('base64url');
+const choiceOf = (id) => { try { return JSON.parse(Buffer.from(String(id).slice(7), 'base64url').toString()); } catch { return null; } };
+
+// The one you're looking at goes first, marked active. The extension (0.3+) says where
+// you were last (o.focus: a file, a terminal, a Claude Code or Codex tab, and when).
+// `sure` says that one was found with confidence, so the reader could open it directly;
+// the whole list is returned either way.
+//
+// The Claude Code and Codex sidebars can't be seen from an extension. A conversation
+// with no tab that changed after your last move the window saw (you sent it something,
+// or it answered) is taken to be the one you're reading, but not for sure.
+
+// → { app, items, sure, focus } or null if the window's extension is too old to say.
+async function vscodeChoices(rec, { table } = {}) {
+  const o = await ask(rec.sock, 4000, { type: 'options' });
+  if (o?.kind !== 'options') return null;
+  const app = /^visual studio code/i.test(o.app || '') ? 'VS Code' : o.app || rec.name || 'VS Code';
+  const folders = (o.folders || []).filter(Boolean);
+  const tabs = Array.isArray(o.tabs) ? o.tabs : [];
+  const terms = (Array.isArray(o.terms) ? o.terms : []).filter((t) => Number.isInteger(t.pid) && t.pid > 0);
+  const focus = o.focus && typeof o.focus === 'object' ? o.focus : null;
+  // The extension's clock and ours are the same machine's; age is the safer of the two.
+  const since = focus ? (Number.isFinite(focus.age) ? Date.now() - focus.age : focus.since || 0) : 0;
+  const shown = (kind) => new Map(tabs.filter((t) => t.kind === kind).map((t) => [norm(t.label), t]));
+  const where = (f) => { const d = folders.find((x) => inFolder(f, x)); return d ? path.relative(d, f) : f; };
+
+  const files = tabs.filter((t) => t.kind === 'file' || (t.kind === 'preview' && t.active)).map((t) => ({
+    sessionId: choiceId({ sock: rec.sock, uri: t.kind === 'file' ? t.uri : null }),
+    kind: 'file', active: !!t.active, uri: t.uri || null,
+    name: t.label + (t.uri && t.uri === o.selection ? ' (selection)' : ''),
+    project: '', where: app, unsaved: !!t.dirty || !t.file, preview: t.kind === 'preview',
+    status: '', at: 0, words: 0, prompt: t.file ? where(t.file) : '',
+  }));
+
+  // Claude Code under this window: its panel's sessions run under the extension host,
+  // terminal ones under their shell.
+  const pids = [o.host, ...terms.map((t) => t.pid)].filter((p) => Number.isInteger(p) && p > 0);
+  let sessions = [];
+  try {
+    const found = claude.sessionForPids(pids, { table, all: true });
+    const recOf = new Map(found.map((s) => [s.sessionId, s]));
+    // Which terminal each runs in. On Windows that needs a process table (else every
+    // lookup would take its own snapshot); without one, the CLI ones are "a terminal".
+    const termOf = new Map();
+    if (table || process.platform !== 'win32') {
+      for (const t of terms) for (const s of claude.sessionForPids([t.pid], { table, all: true })) termOf.set(s.sessionId, t);
+    }
+    const tabsOf = shown('claude');
+    sessions = claude.sessionSummaries().filter((x) => recOf.has(x.sessionId)).map((x) => {
+      const r = recOf.get(x.sessionId), term = termOf.get(x.sessionId);
+      const t = tabsOf.get(norm(x.name)) || (r.name ? tabsOf.get(norm(r.name)) : null);
+      const inTerm = !!term || r.entrypoint === 'cli' || x.where === 'Terminal';
+      return {
+        ...x, kind: 'claude', active: !!t?.active, open: !!t, termPid: term?.pid || null, alias: r.name || '',
+        last: Math.max(x.at || 0, r.updatedAt || 0),
+        where: inTerm ? `${app} · terminal${term && terms.length > 1 ? ` (${term.name})` : ''}` : `${app} · panel`,
+        inTerm,
+      };
+    });
+  } catch { /* no sessions */ }
+
+  // Codex: its threads from VS Code in this window's folders (the last two weeks).
+  let threads = [];
+  if (folders.length) {
+    try {
+      const tabsOf = shown('codex');
+      const byThread = new Map(tabs.filter((t) => t.kind === 'codex' && t.thread).map((t) => ['codex:' + t.thread, t]));
+      threads = codex.threadSummaries({ days: 14, max: 8, keep: (m, w) => w === 'VS Code' && m.cwd && folders.some((d) => inFolder(m.cwd, d)) })
+        .map((x) => {
+          const t = byThread.get(x.sessionId) || tabsOf.get(norm(x.name));
+          return { ...x, kind: 'codex', active: !!t?.active, open: !!t, last: x.at || 0, where: `${app} · panel` };
+        });
+    } catch { /* none */ }
+  }
+
+  // What you're looking at.
+  let pick = null, sure = false;
+  const one = (list) => (list.length === 1 ? list[0] : null);
+  const newest = (list) => list.slice().sort((a, b) => b.last - a.last)[0] || null;
+  if (focus?.kind === 'terminal' && focus.pid) {
+    const here = sessions.filter((s) => s.termPid === focus.pid);
+    pick = newest(here); sure = here.length === 1;
+  } else if (focus?.kind === 'claude' && focus.label) {
+    const named = sessions.filter((s) => !s.inTerm && [s.name, s.alias].some((n) => n && norm(n) === norm(focus.label)));
+    pick = one(named) || newest(named); sure = named.length === 1;
+  } else if (focus?.kind === 'codex') {
+    const t = focus.thread && threads.find((x) => x.sessionId === 'codex:' + focus.thread);
+    const named = t ? [t] : threads.filter((x) => focus.label && norm(x.name) === norm(focus.label));
+    pick = one(named) || newest(named); sure = named.length === 1;
+  } else if (focus?.kind === 'editor' && focus.uri) {
+    pick = files.find((x) => x.uri === focus.uri) || null; sure = !!pick;
+  }
+  // A sidebar conversation (no tab) that changed after your last move the window saw.
+  if (focus && since) {
+    const later = newest([...sessions.filter((s) => !s.inTerm && !s.open), ...threads.filter((x) => !x.open)]
+      .filter((x) => x.last > since + 1000));
+    if (later && later !== pick) { pick = later; sure = false; }
+  }
+  if (!pick) pick = [...files, ...sessions, ...threads].find((x) => x.active) || null; // the active tab
+  for (const x of [...files, ...sessions, ...threads]) {
+    x.active = x === pick;
+    delete x.last; delete x.inTerm; delete x.termPid; delete x.alias;
+  }
+  if (!pick) sure = false;
+  for (const x of files) delete x.uri;
+
+  const convo = (a, b) => (b.open - a.open) || (b.at - a.at);
+  const items = [...files, ...sessions.sort(convo), ...threads.sort(convo)];
+  const now = items.findIndex((x) => x.active);
+  if (now > 0) items.unshift(...items.splice(now, 1));
+  return { app, items, sure, focus: focus?.kind || null };
+}
+
+// Opens a picker entry: a Claude session id, "codex:<thread>" or a VS Code file.
+// → { file } or { error }.
+async function openEntry(id) {
+  id = String(id);
+  if (id.startsWith('vscode:')) {
+    const c = choiceOf(id);
+    const rec = c && records().find((r) => r.app === 'vscode' && r.sock === c.sock);
+    if (!rec) return { error: 'That window is closed.' };
+    const r = await ask(rec.sock, 8000, c.uri ? { type: 'capture', uri: c.uri } : { type: 'capture' });
+    log(rec, r);
+    if (r.error) return { error: r.error };
+    if (r.kind === 'claude') return { error: 'That tab has nothing to read.' };
+    return { file: docFile(r) };
+  }
+  const doc = id.startsWith('codex:') ? codex.docForThread(id.slice(6)) : claude.docForSession(id);
+  return doc ? { file: doc.file } : { error: 'That one has no answers yet.' };
+}
+
 // ---------- who has focus ----------
 
 const byNewest = (a, b) => (b.t || 0) - (a.t || 0);
@@ -241,17 +390,43 @@ async function main(args) {
 
   const all = records();
   const name = argVal('--name');
+  const chatgpt = argVal('--chatgpt');
+  const claudeApp = argVal('--claude');
+  const desk = chatgpt || claudeApp; // a chat from a desktop app, read in the browser
   let mine = all.filter((r) => r.app === from).sort(byNewest);
   if (mine.some((r) => r.name === name)) mine = mine.filter((r) => r.name === name);
-  const { rec, how } = from ? { rec: (await choose(mine)).rec || mine[0], how: 'from' } : await choose(all);
+  // A chat from the desktop app: any connected browser will do (the last one used).
+  const { rec, how } = desk ? { rec: mine[0] || null, how: chatgpt ? 'chatgpt app' : 'claude app' }
+    : from ? { rec: (await choose(mine)).rec || mine[0], how: 'from' } : await choose(all);
   if (rec && name) rec.name = name;
   if (!print) logLine(['PICK', rec ? `${rec.name || rec.app} (${how})` : 'nothing focused → picker']);
 
   if (!rec) return print ? console.log('Nothing focused that Glass Reader knows; would open the picker.') : claude.main(['--pick']);
   if (rec.app === 'kitty') return claude.main(['--last', '--pid', String(rec.pid), ...(print ? ['--print'] : [])]);
 
+  // VS Code: offer everything the window has open (one thing: just open it).
+  const ch = rec.app === 'vscode' && !desk ? await vscodeChoices(rec).catch(() => null) : null;
+  if (ch) {
+    if (print) { for (const x of ch.items) console.log(`${x.kind.padEnd(6)} ${x.name}  (${x.where})`); return; }
+    if (!ch.items.length) return claude.main(['--pick']);
+    if (ch.items.length > 1) {
+      fs.mkdirSync(CACHE, { recursive: true });
+      const list = path.join(CACHE, 'pick-list.json');
+      fs.writeFileSync(list, JSON.stringify({ title: ch.app, items: ch.items }));
+      const l = await claude.launch([`--pick-list=${list}`]);
+      return l.ok ? undefined : claude.fail(`Glass Reader couldn't open: ${l.error}`);
+    }
+    const one = await openEntry(ch.items[0].sessionId);
+    if (one.error) return claude.fail(`${ch.app}: ${one.error}`);
+    const l = await claude.launch([one.file]);
+    return l.ok ? undefined : claude.fail(`Glass Reader couldn't open: ${l.error}`);
+  }
+
   if (!print) claude.launch(['--fetching']); // reader up at once, blank, while we fetch
-  const r = await ask(rec.sock, rec.app === 'browser' ? 23000 : 8000);
+  const want = desk && { id: desk === '-' ? '' : desk, title: argVal('--title') || '' };
+  const r = desk
+    ? await ask(rec.sock, 48000, { type: 'capture', ...(chatgpt ? { chatgpt: want } : { claude: want }) })
+    : await ask(rec.sock, rec.app === 'browser' ? 23000 : 8000);
   log(rec, r);
   if (r.error) {
     if (print) return console.error(`${rec.name || rec.app}: ${r.error}`);
@@ -263,16 +438,14 @@ async function main(args) {
   }
   if (r.kind === 'claude') return claude.main(['--last', '--pid', r.pids.join(','), ...(print ? ['--print'] : [])]);
 
-  // A saved file the reader understands opens as itself: relative images work and
-  // your place in it is remembered.
-  const file = r.kind === 'file' || (r.file && !r.dirty && !r.selection && READER_EXT.test(r.file)) ? r.file : writeDoc(r);
+  const file = docFile(r);
   if (print) { console.log(file); return; }
   const l = await claude.launch([file]);
   if (!l.ok) return claude.fail(`Glass Reader couldn't open: ${l.error}`);
   console.log(`Opened "${r.title || path.basename(file)}" from ${rec.name || rec.app}.`);
 }
 
-module.exports = { writeDoc, absolutizeMarkdown, records, parseDiff, diffMarkdown };
+module.exports = { writeDoc, absolutizeMarkdown, records, parseDiff, diffMarkdown, ask, choose, vscodeChoices, openEntry };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((err) => { claude.fail(String(err.stack || err)); });

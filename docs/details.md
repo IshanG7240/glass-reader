@@ -116,7 +116,9 @@ One key, wherever you are. It reads whatever has focus:
 | **kitty** | The Claude Code session running in that tab (see below). |
 | **VS Code / Cursor** | The open file. With text selected, just the selection. Unsaved edits are included. Saved Markdown, PDF, EPUB and HTML files open as themselves, so images and your reading position work. Code files open as a code block. With no file open, the Claude Code session in the active terminal. |
 | **Chrome, Edge, Brave** | The page, cleaned up. **GitHub:** a repo or `.md` file opens as its real Markdown (tables, Mermaid, images); a PR's Files changed tab (all of it, one commit or a range), a commit or a comparison opens as its diff: a table of files, then each file's changes with added and removed lines tinted (lockfiles, minified and 800+-line files are listed but not shown); issues, PRs and discussions as their posts. **Articles, Substack, newsletters, blogs:** the article only, with title, author and images, via Readability (Firefox Reader View's engine). **ChatGPT, Claude and Gemini chats:** the whole conversation, each prompt a heading, opening at the latest answer (like Claude Code sessions), with formulas drawn properly. ChatGPT canvases and Claude artifacts (documents, code, HTML, SVG, Mermaid) come along in their latest version, after the answer that last changed them; so do images ChatGPT made and ones you attached. Gemini: pictures it made, and the canvas or Deep Research report that is open at the side (open it before pressing the key; a code canvas may come through only as far as it is scrolled into view). **Formulas anywhere** (KaTeX, MathJax, Wikipedia, MathML) are kept as formulas. **Google Docs:** the document itself (Docs' own Markdown export, the tab you're on), not the editor around it. **Pages whose content sits in an iframe** (Claude artifacts, embeds): the frame with the most text. With text selected, just the selection. Signed-in and subscriber pages work, since it reads the tab you see. |
-| anything else | The Claude Code session picker. |
+| **ChatGPT desktop app** (Windows) | The chat or Codex thread that is open in it. A **Codex thread** is read from `~/.codex` on your PC, like a Claude Code session. A **ChatGPT chat** isn't kept on your PC (the app loads it from ChatGPT each time), so a connected browser reads it from chatgpt.com in a background tab that closes again: the browser's extension must be **Connect**ed and the browser signed in to the same ChatGPT account. Which one is open comes from the app's own records (the last page it showed, and its list of chats and threads) and the window's title, read through Windows UI Automation. |
+| **Codex CLI** in a terminal (Windows) | Its thread: the one named like the tab, else the one it wrote last. |
+| anything else | The session picker (Claude Code sessions, and Codex threads from the last three days). |
 
 How it knows, on Linux: GNOME on Wayland doesn't tell apps which window has focus, so each app reports it itself in `~/.cache/glass-reader/focus/`. When you press the key, `bin/read-focused.js` asks the focused app for its content over a private Unix socket (yours only). No network port is opened and nothing leaves your machine. Pages and unsaved files are saved in `~/.cache/glass-reader/captures/` (newest 40 kept). The reader comes up at once on a blank page while the content arrives, and each capture is logged in `~/.cache/glass-reader/capture.log` (app, URL or file, title).
 
@@ -229,6 +231,7 @@ renderer/
 bin/
   glass-reader          launcher (checks the Ubuntu sandbox setup first)
   claude-to-reader.js   Claude Code sessions → reader documents; session lookup and picker data
+  codex-to-reader.js    Codex threads (~/.codex) → reader documents; what the ChatGPT desktop app shows
   read-focused.js       Ctrl+Alt+C: finds the focused app and asks it for its content
   browser-host.js       browser helper (native messaging): focus + current tab for read-focused.js
   kitty_focus_watcher.py  kitty watcher: records which kitty window has focus
@@ -241,6 +244,7 @@ windows/           the Windows app (no Electron; see "Windows app")
   host.cs         the window: full-screen WebView2, global shortcuts, tray icon (run by host.ps1)
   bridge.js       window.reader for the page, over WebView2's message channel (stands in for preload.js)
   procs.cs        the focused window and the process table, to find its Claude Code session
+  uia.cs          the document an app window shows (UI Automation): the ChatGPT app's open chat
 extension/
   browser/        how a tab is read (extract(), shared by every version); Readability.js is Mozilla's, Apache-2.0
   standalone/     the browser extension: background.js (button, desktop connection), options page, icons, PRIVACY.md, test/

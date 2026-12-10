@@ -89,7 +89,7 @@ class LinkCapture(
             (async () => {
               try {
                 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-                const chatSel = '[data-message-author-role], [data-testid="user-message"], .font-claude-response, .font-claude-message, user-query, model-response';
+                const chatSel = '[data-message-author-role], [data-user-message-bubble], [data-markdown-text-style], [data-testid="user-message"], .font-claude-response, .font-claude-message, user-query, model-response';
                 const chatSite = /(^|\.)(chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com)$/.test(location.hostname);
                 for (let i = 0; i < 50; i++) {
                   if (chatSite ? document.querySelector(chatSel) : document.readyState === 'complete') break;

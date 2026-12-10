@@ -44,7 +44,7 @@ async function serve(req) {
   if (!site) return new Response('offline', { status: 404 });
   const hit = site.routes.find((r) => r.match.test(u.pathname));
   if (!hit) return new Response('not found: ' + u.pathname, { status: 404 });
-  const body = typeof hit.body === 'function' ? hit.body(u) : hit.body;
+  const body = typeof hit.body === 'function' ? hit.body(u, (k) => req.headers.get(k)) : hit.body;
   if (body?.__status) return new Response('', { status: body.__status });
   if (Buffer.isBuffer(body)) return new Response(body, { headers: { 'content-type': 'image/png', 'cross-origin-resource-policy': site.corp || 'same-origin' } });
   const json = typeof body !== 'string';
@@ -83,6 +83,8 @@ async function run(name, url, [w, h]) {
       shown: !!f && f.style.display !== 'none',
       title: doc?.title, blocks: doc?.blocks.length,
       turns: doc?.blocks.filter((b) => b.anchor?.startsWith('gr-turn')).length,
+      head: doc?.blocks.find((b) => b.anchor?.startsWith('gr-turn'))?.text,
+      text: f?.contentDocument.querySelector('.doc')?.textContent || '',
       count: doc && doc.blocks.reduce((m, b) => (m[b.type] = (m[b.type] || 0) + 1, m), {}),
       quiz: f ? f.contentDocument.querySelectorAll('.gr-ui input[type=radio]').length : 0,
       types: doc && Object.entries(doc.blocks.reduce((m, b) => (m[b.type] = (m[b.type] || 0) + 1, m), {})).map(([k, v]) => k + ':' + v).join(' '),
@@ -134,8 +136,10 @@ app.whenReady().then(async () => {
       const { state, errors } = await run(name, url, dims).catch((e) => ({ state: {}, errors: ['harness: ' + (e.stack || e).toString().slice(0, 400)] }));
       const want = F.expectTypes?.[site] || {};
       const typesOk = Object.entries(want).every(([t, n]) => (state.count?.[t] || 0) >= n);
+      const textOk = (F.expectText?.[site] || []).every((x) => (state.text || '').includes(x)) && (!F.expectHead?.[site] || state.head === F.expectHead[site]);
       delete state.count;
-      const ok = typesOk && state.shown && state.blocks > 5 && state.turns === F.expectTurns[site] && state.imgs >= (F.expectImages[site] || 0) && state.longest < 1500 && !state.raw && !state.junk.length && state.closed && !errors.length;
+      delete state.text;
+      const ok = typesOk && textOk && state.shown && state.blocks > 5 && state.turns === F.expectTurns[site] && state.imgs >= (F.expectImages[site] || 0) && state.longest < 1500 && !state.raw && !state.junk.length && state.closed && !errors.length;
       if (!ok) failed++;
       console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`, JSON.stringify(state));
       for (const e of errors) console.log('     ', e);

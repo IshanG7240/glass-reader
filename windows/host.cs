@@ -5,12 +5,15 @@
 // over stdin/stdout, one JSON object per line:
 //   in:  {"c":"show"} {"c":"hide"} {"c":"post","json":"..."} {"c":"balloon","title","text"}
 //        {"c":"hotkeys","toggle":"Control+Alt+R","read":"Control+Alt+C"} {"c":"dialog","id":1}
-//        {"c":"capture","path":"x.png"} {"c":"quit"}
+//        {"c":"capture","path":"x.png"} {"c":"uia","id":"1","pid":123,"hwnd":456 (optional)}
+//        {"c":"tabs","id":"2","hwnd":456} {"c":"generic","id":"3","hwnd":456} {"c":"quit"}
 //   out: {"t":"ready"} {"t":"msg","data":{...from the page...},"files":["dropped file paths"]} {"t":"state","visible":true}
 //        {"t":"backdrop","path":"screen.jpg"} {"t":"zoom","percent":110}
-//        {"t":"hotkey","name":"toggle"|"read","visible","focused","snap":{...procs.cs...}}
+//        {"t":"hotkey","name":"toggle"|"read","visible","focused","snap":{...procs.cs: fg, title, hwnd, exe, cls, procs...}}
 //        {"t":"tray","item":"show"|"open"|"quit"} {"t":"dialog","id":1,"path":"..."}
-//        {"t":"hotkeys","failed":["..."]} {"t":"error","message":"..."}
+//        {"t":"hotkeys","failed":["..."]} {"t":"uia","id":"1","docs":[{"name","url"}]}
+//        {"t":"tabs","id":"2","tabs":[{"name","selected"}]}
+//        {"t":"generic","id":"3","title":"...","doc":{"name","url"}|null,"text":"..."|null} {"t":"error","message":"..."}
 //
 // Compiled by Windows PowerShell 5.1's Add-Type, so this is C# 5: no string
 // interpolation, no ?. and no => members.
@@ -199,6 +202,24 @@ public class GlassReaderHost : Form {
     return d.TryGetValue(k, out v) && v != null ? v.ToString() : "";
   }
 
+  static long Long(Dictionary<string, object> d, string k) {
+    long v;
+    return long.TryParse(Str(d, k), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) ? v : 0;
+  }
+
+  // Runs a UI Automation query on a pool thread and emits {"t":t,"id":id,field:result};
+  // with no field, result is a JSON object whose members follow the id.
+  void OffThread(string t, string id, string field, Func<string> work, string fallback) {
+    string safeId = id.Replace("\\", "").Replace("\"", "");
+    ThreadPool.QueueUserWorkItem(delegate {
+      string r = fallback;
+      try { r = work(); } catch { }
+      string head = "{\"t\":\"" + t + "\",\"id\":\"" + safeId + "\"";
+      if (field != null) Emit(head + ",\"" + field + "\":" + r + "}");
+      else Emit(head + (r.Length > 2 ? "," + r.Substring(1) : "}"));
+    });
+  }
+
   void OnCommand(string line) {
     Dictionary<string, object> m;
     try { m = json.Deserialize<Dictionary<string, object>>(line); } catch { return; }
@@ -215,6 +236,33 @@ public class GlassReaderHost : Form {
       case "hotkeys": SetHotkeys(Str(m, "toggle"), Str(m, "read")); break;
       case "dialog": OpenDialog(Str(m, "id")); break;
       case "capture": CapturePage(Str(m, "path")); break;
+      case "uia": {
+        // The documents in an app's window (uia.cs), off the UI thread: the app answers
+        // in its own time, and the first ask can take a few tries. "hwnd", when given,
+        // names the window; otherwise it is the process's main window.
+        int pid;
+        int.TryParse(Str(m, "pid"), out pid);
+        long hwnd = Long(m, "hwnd");
+        OffThread("uia", Str(m, "id"), "docs", delegate {
+          return (pid > 0 || hwnd != 0) ? GlassReaderUia.Documents(pid, hwnd) : "[]";
+        }, "[]");
+        break;
+      }
+      case "tabs": {
+        long hwnd = Long(m, "hwnd");
+        OffThread("tabs", Str(m, "id"), "tabs", delegate {
+          return hwnd != 0 ? GlassReaderUia.Tabs(hwnd) : "[]";
+        }, "[]");
+        break;
+      }
+      case "generic": {
+        // Its reply is {"title","doc","text"}: spliced in after the id.
+        long hwnd = Long(m, "hwnd");
+        OffThread("generic", Str(m, "id"), null, delegate {
+          return hwnd != 0 ? GlassReaderUia.Generic(hwnd) : "{\"title\":\"\",\"doc\":null,\"text\":null}";
+        }, "{\"title\":\"\",\"doc\":null,\"text\":null}");
+        break;
+      }
       case "quit": Quit(); break;
     }
   }
