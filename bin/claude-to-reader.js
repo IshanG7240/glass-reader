@@ -300,8 +300,8 @@ const lastQuoted = (text, key) => {
 function transcriptState(file) {
   try {
     return growingFile(transcriptCache, file, {
-      init: () => ({ custom: '', ai: '', cwd: '' }),
-      parse: (e, c) => { if (e.cwd && !e.isSidechain) c.cwd = e.cwd; return slimEntry(e); },
+      init: () => ({ custom: '', ai: '', cwd: '', entry: '' }),
+      parse: (e, c) => { if (!e.isSidechain) { if (e.cwd) c.cwd = e.cwd; if (e.entrypoint) c.entry = e.entrypoint; } return slimEntry(e); },
       // Titles are read from the raw text (renames are appended: the last one counts).
       onText: (text, c) => {
         const custom = text.includes('"customTitle"') ? lastQuoted(text, 'customTitle') : null;
@@ -553,6 +553,36 @@ function sessionSummaries() {
     });
   }
   return out.sort((a, b) => (b.words > 0) - (a.words > 0) || b.at - a.at);
+}
+
+// Sessions that ended, for the picker's History: the newest transcripts of the last
+// `days` days that no running session has open.
+function historySummaries({ days = 14, max = 20 } = {}) {
+  const live = new Set(liveSessions().map((s) => s.sessionId));
+  const since = Date.now() - days * 864e5;
+  const out = [];
+  for (const t of transcripts().filter((x) => x.m >= since && !live.has(x.id)).sort((a, b) => b.m - a.m)) {
+    if (out.length >= max) break;
+    const c = transcriptState(t.p);
+    if (!c) continue;
+    let all = [];
+    try { all = transcriptTurns(c); } catch { continue; }
+    const last = all[all.length - 1];
+    if (!last) continue;
+    out.push({
+      sessionId: t.id,
+      name: displayName(t.p, null) || (c.cwd ? path.basename(c.cwd) : 'Claude session'),
+      project: c.cwd ? path.basename(c.cwd) : '',
+      kind: 'claude',
+      where: WHERE[c.entry] || (c.entry ? c.entry.replace(/^claude-/, '') : 'Terminal'),
+      status: '',
+      at: Date.parse(last.ts || '') || t.m,
+      prompt: firstLine(last.prompt || last.trigger || '', 110),
+      words: wordCount(last.text),
+      answers: all.length,
+    });
+  }
+  return out;
 }
 
 // ---------- the document ----------
@@ -829,10 +859,11 @@ async function main(args) {
 // For the reader process to call once it's up (and now and then: it's cheap when nothing changed).
 function warm() {
   try { sessionSummaries(); } catch { /* nothing to warm */ }
+  try { historySummaries(); } catch { /* nothing to warm */ }
 }
 
 module.exports = {
-  liveSessions, sessionSummaries, docForSession, sessionForPids, focusedSessionWin, winTable,
+  liveSessions, sessionSummaries, historySummaries, docForSession, sessionForPids, focusedSessionWin, winTable,
   turns, buildMarkdown, main, launch, fail, IPC_PATH,
   warm, keepWarm, growingFile, readRange, statOf, writeSessionDoc,
 };

@@ -96,7 +96,10 @@
 
   <section id="picker" hidden>
     <div class="picker-card">
-      <h2><b id="picker-title">Claude Code and Codex</b> <span>↑↓ choose · Enter open · Esc close</span></h2>
+      <h2><b id="picker-title">Claude Code and Codex</b> <span>↑↓ choose · ←→ Open now / History · Enter open · Esc close</span></h2>
+      <div id="picker-tabs" role="tablist">
+        <button data-tab="open" role="tab">Open now</button><button data-tab="history" role="tab">History</button>
+      </div>
       <div id="picker-list"></div>
     </div>
   </section>

@@ -148,11 +148,25 @@ function queue(p, note) {
 }
 
 // Claude Code sessions, then recent Codex threads.
+// The picker's two lists. Open now: Claude Code sessions that are running and Codex
+// threads a Codex is working in (its lock is held). History: the ones that ended.
 function sessionList() {
   let list = [];
   try { list = claude.sessionSummaries(); } catch (err) { debug('sessions:', err.message); }
-  try { list = list.concat(codex.threadSummaries()); } catch (err) { debug('codex threads:', err.message); }
+  try {
+    const live = new Set(codex.liveCodexThreads());
+    list = list.concat(codex.threadSummaries({ days: 30, max: 40 }).filter((x) => live.has(x.sessionId.slice(6))));
+  } catch (err) { debug('codex threads:', err.message); }
   return list;
+}
+function historyList() {
+  let list = [];
+  try { list = claude.historySummaries(); } catch (err) { debug('history:', err.message); }
+  try {
+    const live = new Set(codex.liveCodexThreads());
+    list = list.concat(codex.threadSummaries({ days: 14, max: 20 }).filter((x) => !live.has(x.sessionId.slice(6))));
+  } catch (err) { debug('codex history:', err.message); }
+  return list.sort((a, b) => b.at - a.at);
 }
 function showPicker(choices = null) {
   if (!rendererReady) { pickerPending = choices || true; return; }
@@ -409,6 +423,7 @@ async function onInvoke(ch, args) {
     case 'read-path': try { return docRef(String(args[0])); } catch { return null; }
     case 'wallpaper': return wallUrl();
     case 'claude-sessions': return sessionList();
+    case 'claude-history': return historyList();
     case 'claude-open':
       try { return await openEntry(args[0]); } catch (err) { return String(err.message || err); }
     default: return null;

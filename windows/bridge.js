@@ -93,6 +93,7 @@
     onInbox: on('inbox'),
     openInbox: () => send('open-inbox'),
     claudeSessions: () => invoke('claude-sessions'),
+    claudeHistory: () => invoke('claude-history'),
     openClaude: (id) => invoke('claude-open', id),
     onPicker: on('picker'),
     onFetching: on('fetching'),

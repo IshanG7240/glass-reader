@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('reader', {
   onInbox: (cb) => ipcRenderer.on('inbox', (_e, name) => cb(name)),
   openInbox: () => ipcRenderer.send('open-inbox'),
   claudeSessions: () => ipcRenderer.invoke('claude-sessions'),
+  claudeHistory: () => ipcRenderer.invoke('claude-history'),
   openClaude: (id) => ipcRenderer.invoke('claude-open', id),
   onPicker: (cb) => ipcRenderer.on('picker', (_e, list) => cb(list)),
   onFetching: (cb) => ipcRenderer.on('fetching', () => cb()),

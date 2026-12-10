@@ -899,20 +899,32 @@ body.fetching #stage, body.fetching #hud, body.fetching #welcome { visibility: h
 .sess.none { opacity: 0.5; }
 .sess .num { font: 600 12px/1.6 var(--ui); color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 .sess .main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.sess .name { font-size: 15px; font-weight: 600; }
+.sess .name { font-size: 15.5px; font-weight: 620; color: var(--fg-strong); white-space: nowrap; overflow: hidden; }
 .sess .meta { font-size: 12px; color: var(--fg-faint); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-/* Picker labels: what it is (coloured by kind), where it's from, its state. */
-.sess .tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font: 600 11px/1.6 var(--ui); letter-spacing: 0.01em; border: 1px solid var(--panel-line); background: var(--panel); color: var(--fg-dim); white-space: nowrap; }
-.sess .tag.k-file { color: #1f5fa8; border-color: rgba(31, 95, 168, 0.35); background: rgba(31, 95, 168, 0.08); }
-.sess .tag.k-claude { color: #a24a1c; border-color: rgba(162, 74, 28, 0.35); background: rgba(162, 74, 28, 0.08); }
-.sess .tag.k-codex { color: #17724b; border-color: rgba(23, 114, 75, 0.35); background: rgba(23, 114, 75, 0.08); }
-body.dark .sess .tag.k-file { color: #8ec5ff; border-color: rgba(142, 197, 255, 0.35); background: rgba(142, 197, 255, 0.10); }
-body.dark .sess .tag.k-claude { color: #f0a77e; border-color: rgba(240, 167, 126, 0.35); background: rgba(240, 167, 126, 0.10); }
-body.dark .sess .tag.k-codex { color: #8fd9b6; border-color: rgba(143, 217, 182, 0.35); background: rgba(143, 217, 182, 0.10); }
-.sess .tag.from { font-weight: 500; }
+/* Picker labels, all one weight: what it is (a coloured dot), where it's from, its state. */
+.sess .tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; font: 540 11px/1.6 var(--ui); letter-spacing: 0.01em; border: 1px solid var(--panel-line); background: var(--panel); color: var(--fg-dim); white-space: nowrap; }
+.sess .tag.kind i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.sess .tag.k-file i { background: #2f6fc4; }
+.sess .tag.k-claude i { background: #c2602f; }
+.sess .tag.k-codex i { background: #1f8a5c; }
+body.dark .sess .tag.k-file i { background: #8ec5ff; }
+body.dark .sess .tag.k-claude i { background: #f0a77e; }
+body.dark .sess .tag.k-codex i { background: #8fd9b6; }
 .sess .tag.now { color: var(--fg); border-color: var(--fg-faint); }
-.sess .tag.state { font-weight: 500; font-style: italic; }
-.sess .prompt { font-size: 13.5px; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .tag.state { font-style: italic; }
+#picker-tabs { display: flex; gap: 4px; margin: -4px 12px 12px; }
+#picker-tabs button {
+  border: 1px solid transparent; background: transparent; color: var(--fg-dim); cursor: pointer;
+  border-radius: 999px; padding: 5px 12px; font: 560 12.5px/1 var(--ui);
+}
+#picker-tabs button:hover { color: var(--fg); }
+#picker-tabs button.on { background: var(--panel); border-color: var(--panel-line); color: var(--fg); }
+.sess .prompt { font-size: 13px; color: var(--fg-dim); opacity: 0.8; overflow: hidden; white-space: nowrap; }
+/* Too long for the row: fade out at the end rather than cut off with "…". */
+.sess .name, .sess .prompt {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
+          mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);
+}
 .sess .words { font-size: 12px; color: var(--fg-faint); font-variant-numeric: tabular-nums; padding-top: 3px; white-space: nowrap; }
 
 #dropzone { position: fixed; inset: 18px; z-index: 10; border: 2px dashed var(--fg-dim); border-radius: 26px; display: grid; place-items: center; font: 600 22px/1 var(--ui); color: var(--fg); background: rgba(0, 0, 0, 0.18); pointer-events: none; }
