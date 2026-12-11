@@ -1,6 +1,6 @@
 {
   "name": "glass-reader",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "A full-screen glass overlay for reading long documents",
   "main": "main.js",
   "scripts": {

@@ -93,7 +93,7 @@ async function run(name, url, [w, h]) {
       longest: doc ? Math.max(...doc.blocks.map((b) => (b.text || '').length)) : 0, // one giant paragraph = formatting lost
       raw: doc ? doc.blocks.filter((b) => b.type !== 'code' && /<\\/?[A-Za-z][\\w-]*[^>]*>/.test(b.text || '')).length : 0, // markup shown as text
       // template code, citation markers or Markdown syntax shown as text
-      junk: doc ? doc.blocks.filter((b) => b.type !== 'code' && /\\{[@#/:][a-z]|[\\ue200-\\ue2ff]|【|^#{1,6}\\s/.test(b.text || '')).map((b) => b.text.slice(0, 60)) : [],
+      junk: doc ? doc.blocks.filter((b) => b.type !== 'code' && /\\{[@#/:][a-z]|[\\ue200-\\ue2ff]|【|^#{1,6}\\s|\\*\\*/.test(b.text || '')).map((b) => b.text.slice(0, 60)) : [],
       dump: doc ? doc.blocks.map((b) => b.type.padEnd(6) + (b.type === 'img' ? b.src.slice(0, 60) + ' ' + b.alt : b.type === 'ui' ? b.html : b.text)).join('\\n') : '',
       pos: gr?.st.pos, theme: B?.dataset.theme,
       fonts: f && [...f.contentDocument.fonts].filter((x) => x.status === 'loaded').length,
@@ -114,6 +114,10 @@ async function run(name, url, [w, h]) {
   win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(w / 2), y: Math.round(h / 2) });
   await sleep(600);
   await shot('4-controls');
+
+  // The chat's own cards near the end (a table in a card, a list of rows), when there are any.
+  const cards = await js('cards', `(() => { const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument; const u = [...d.querySelectorAll('.gr-ui')].find((x) => /PURCHASE ORDER/.test(x.textContent)); u?.scrollIntoView({ block: 'start' }); return !!u; })()`);
+  if (cards) { await sleep(500); await shot('5-cards'); }
 
   // Escape closes it; the tab comes back.
   await js('focus', `document.querySelector('iframe[aria-label="Glass Reader"]').contentWindow.focus()`);

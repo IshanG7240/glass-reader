@@ -255,6 +255,77 @@ Which would you use first?
   {/each}
 </box>
 
+<card>
+  <row>
+    <col>
+      <title size="xl">PURCHASE ORDER</title>
+      <caption>Sharma Precision Components Pvt. Ltd.</caption>
+    </col>
+    <spacer/>
+    <icon name="file-text"/>
+  </row>
+  <divider/>
+  <grid columns={2} gap={3}>
+    <grid-item>
+      <caption>PO number</caption>
+      **PO-2026-0842**
+    </grid-item>
+    <grid-item>
+      <caption>Supplier</caption>
+      Apex Industrial Systems
+    </grid-item>
+    <grid-item>
+      <caption>Issue date</caption>
+      1 December 2026
+    </grid-item>
+    <grid-item>
+      <caption>Delivery date</caption>
+      18 December 2026
+    </grid-item>
+  </grid>
+  <table>
+    <table-row>
+      <table-cell>Part No.</table-cell>
+      <table-cell>Description</table-cell>
+      <table-cell align="end">Qty</table-cell>
+      <table-cell align="end">Rate</table-cell>
+    </table-row>
+    <table-row>
+      <table-cell>BRG-6205</table-cell>
+      <table-cell>Ball bearing</table-cell>
+      <table-cell align="end">500</table-cell>
+      <table-cell align="end">₹180</table-cell>
+    </table-row>
+    <table-row>
+      <table-cell>SH-104</table-cell>
+      <table-cell>Drive shaft</table-cell>
+      <table-cell align="end">120</table-cell>
+      <table-cell align="end">₹850</table-cell>
+    </table-row>
+  </table>
+  <row>
+    **Subtotal**
+    <spacer/>
+    **₹2,05,500**
+  </row>
+  <divider/>
+  <caption>Terms and conditions</caption>
+  All bearings must comply with specification QS-017 Rev C. Material inspection is mandatory before acceptance.
+</card>
+
+{@body const pages=[{n:4,t:"No text extracted",a:"Retry OCR at 300 dpi"},{n:7,t:"Table split across pages",a:"Merge with page 8"}]}
+<box border radius="lg" padding={3} gap={2}>
+  {#each pages as p}
+    <row gap={2}>
+      <text color="secondary" size="sm">Page {p.n}</text>
+      <box gap={1}>
+        **{p.t}**
+        <text size="sm">↳ {p.a}</text>
+      </box>
+    </row>
+  {/each}
+</box>
+
 If you want, I can go deeper.`;
 function chatgptShared() {
   const mapping = { root: { message: null, parent: null } };
@@ -429,7 +500,7 @@ exports.pages = {
 exports.expectImages = { 'chatgpt-images': 6, 'chatgpt-share': 1, 'chatgpt-share-api': 3 };
 // Blocks of a type the reader should make (at least): ChatGPT's cards, rows, grids, quiz
 // and poll as "ui" blocks; its code block kept; the inline drawing as a picture.
-exports.expectTypes = { 'chatgpt-share': { ui: 5, code: 1, img: 2 } };
+exports.expectTypes = { 'chatgpt-share': { ui: 7, code: 1, img: 2 } };
 // Chats opened in a desktop app, read through the extension (as the reader asks for them).
 // By title, the newest chat with that title is the one.
 exports.appChats = {
