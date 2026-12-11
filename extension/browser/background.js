@@ -702,8 +702,9 @@ async function extract() {
     const lo = n.name.toLowerCase(), a = parseAttrs(n.attrs);
     const kids = () => n.kids.map(uiInline).join('');
     if (lo === 'icon') { const c = iconChar(a.name || a.icon); return c ? `<span${uiAttrs('icon', a, false)}>${c}</span>` : ''; }
-    if (/^(text|title|heading|label|span|badge|tag|chip|pill)$/.test(lo)) {
+    if (/^(text|title|heading|label|span|badge|tag|chip|pill|caption)$/.test(lo)) {
       const k = kids().trim();
+      if (lo === 'caption') { a.color ??= 'secondary'; a.size ??= 'sm'; }
       if (!k || k.includes('\u0003')) return '';
       const kind = /^(badge|tag|chip|pill)$/.test(lo) ? 'badge' : lo === 'title' || lo === 'heading' ? 'title' : 'text';
       return `<span${uiAttrs(kind, a, false)}>${k}</span>`;
@@ -724,15 +725,55 @@ async function extract() {
     return Number.isFinite(ind) ? L.map((l) => l.slice(ind)).join('\n').trim() : '';
   };
   const uiText = (v) => v.replace(/^[ \t]+/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+  // Text next to text is one piece: a template's "**{p.title}**" arrives as three ("**",
+  // the title, "**"), and read apart they'd be a stray ** on a line of its own each side.
+  const joinText = (kids) => kids.reduce((xs, k) => { const l = xs[xs.length - 1]; if (k.t === 'text' && l?.t === 'text') xs[xs.length - 1] = { t: 'text', v: l.v + k.v }; else xs.push(k); return xs; }, []);
+  // A table in a card (a purchase order's lines, a sheet's cells): a real table, each
+  // cell its text on one line; the first row is the header when it's made of <th>.
+  const uiTable = (n, a) => {
+    const rows = [];
+    const ROW = /^(tr|table-row)$/i, CELL = /^(td|th|table-cell|table-header-cell)$/i, HEAD = /^(th|table-header-cell)$/i;
+    const walk = (x) => { for (const k of x.kids || []) if (k.t === 'tag') { if (ROW.test(k.name)) rows.push(k); else if (!CELL.test(k.name)) walk(k); } };
+    walk(n);
+    const cell = (c) => {
+      const lo = HEAD.test(c.name) || (head && c.row === 0) ? 'th' : 'td', ca = parseAttrs(c.attrs);
+      const span = ['colspan', 'colSpan'].map((k) => /^\d{1,2}$/.test(String(ca[k] ?? '')) && ` colspan="${ca[k]}"`).find(Boolean) || '';
+      const al = uiTok(ca.align);
+      return `<${lo}${span}${al ? ` data-align="${al}"` : ''}>${joinText(c.kids).map(uiInline).join('').replace(/\s+/g, ' ').trim()}</${lo}>`;
+    };
+    const cellsOf = (r) => r.kids.filter((c) => c.t === 'tag' && CELL.test(c.name));
+    rows.splice(0, rows.length, ...rows.filter((r) => cellsOf(r).length));
+    if (!rows.length) return '';
+    // The header: a first row of <th>, or, in ChatGPT's own tables (<table-row>, which
+    // mark no header), the first row, which it draws as one.
+    const head = cellsOf(rows[0]).every((c) => HEAD.test(c.name)) || (/^table-row$/i.test(rows[0].name) && rows.length > 1 && !rows.some((r) => cellsOf(r).some((c) => HEAD.test(c.name))));
+    cellsOf(rows[0]).forEach((c) => { c.row = 0; });
+    // Columns of numbers and amounts line up on the right, as the chat drew them.
+    const num = /^[-+−]?[₹$€£¥]?\s?[\d.,]+\s?(%|[kmb]|₹|\$|€)?$/i;
+    const numCol = new Set();
+    const bodyRows = (head ? rows.slice(1) : rows).map((r) => cellsOf(r).map((c) => rawText(c).trim()));
+    for (let i = 0; bodyRows.length && i < Math.max(...bodyRows.map((r) => r.length)); i++) {
+      const v = bodyRows.map((r) => r[i]).filter(Boolean);
+      if (v.length && v.every((x) => num.test(x))) numCol.add(i);
+    }
+    const trs = rows.map((r) => cellsOf(r).map((c, i) => { const h = cell(c); return numCol.has(i) && !/data-align/.test(h) ? h.replace(/^<(t[dh])/, '<$1 data-align="end"') : h; }));
+    cellsOf(rows[0]).forEach((c) => { delete c.row; });
+    const body = (head ? trs.slice(1) : trs).map((r) => `<tr>${r.join('')}</tr>`).join('');
+    return `\n\n<table${uiAttrs('table', a, false)}>${head ? `<thead><tr>${trs[0].join('')}</tr></thead>` : ''}<tbody>${body}</tbody></table>\n\n`;
+  };
   const uiHtml = (n, root = false, ctx = {}) => {
     if (n.t === 'text') { const t = uiText(n.v); return t ? `\n\n${t}\n\n` : ''; }
     const lo = n.name.toLowerCase(), a = parseAttrs(n.attrs);
-    const inner = () => n.kids.map((k) => uiHtml(k, false, ctx)).join('');
+    const inner = () => joinText(n.kids).map((k) => uiHtml(k, false, ctx)).join('');
     const para = (html) => (html.trim() ? `\n\n${html.trim()}\n\n` : '');
     const div = (kind, body, extra = '') => `\n\n<div${uiAttrs(kind, a, root, extra)}>\n\n${body.trim()}\n\n</div>\n\n`;
+    // ChatGPT draws a card framed and padded whatever its attributes say.
+    if (lo === 'card') { if (a.border == null) a.border = true; a.padding ??= '3.5'; a.radius ??= 'lg'; }
     if (UI_ROW.test(lo)) {
+      // A <spacer/> between its pieces pushes them to the two ends.
+      if (!a.justify && n.kids.some((k) => k.t === 'tag' && /^spacer$/i.test(k.name))) a.justify = 'between';
       // Text next to text is one cell ("**{count}**" arrives as three pieces).
-      const kids = n.kids.reduce((xs, k) => { const l = xs[xs.length - 1]; if (k.t === 'text' && l?.t === 'text') xs[xs.length - 1] = { t: 'text', v: l.v + k.v }; else xs.push(k); return xs; }, []);
+      const kids = joinText(n.kids);
       // A picture next to text (a logo beside its name and description) is a small icon,
       // as the chat drew it, not a full picture; a row of only pictures stays a gallery.
       const ONLY_PIC = /^(\[?!\[[^\]]*\]\([^)\s]+\)\]?(\([^)\s]+\))?\s*)+$/;
@@ -747,6 +788,8 @@ async function extract() {
       return div('row', cells.join('\n\n'));
     }
     if (lo === 'grid') return div('grid', inner());
+    if (lo === 'table') return uiTable(n, a);
+    if (/^(table-row|tr)$/i.test(lo)) return uiTable({ kids: [n] }, a);
     if (UI_OPTS.test(lo)) {
       const name = uiId(), type = /checkbox/.test(lo) ? 'checkbox' : 'radio';
       const opts = n.kids.filter((k) => k.t === 'tag').map((k) => {

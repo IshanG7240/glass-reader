@@ -136,6 +136,11 @@ body[data-theme="daylight"] {
   --sel: rgba(23, 71, 184, 0.18);
 }
 body[data-theme="daylight"] .doc { font-weight: 430; }
+/* Light text on a dark ground looks bolder and tighter than the same text in a light
+   theme (it glows into the dark around it). So in dark themes: a lighter weight (Inter
+   is variable; a serif without 370 keeps its 400), a little more space between letters
+   and between lines. */
+body.dark .doc { font-weight: 370; letter-spacing: 0.01em; line-height: calc(var(--lead) + 0.05); }
 /* Lamp: an evening room lit by lamps. A light page, but dimmer than white so it doesn't
    outshine the room, warmed toward ~4500 K. */
 body[data-theme="lamp"] {
@@ -494,6 +499,7 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .gr-ui [data-nums] { font-variant-numeric: tabular-nums; }
 .gr-ui [data-ui="title"] { display: block; font-size: 1.12em; font-weight: 650; color: var(--fg-strong); }
 .gr-ui [data-ui="title"][data-size="lg"] { font-size: 1.25em; }
+.gr-ui [data-ui="title"][data-size="xl"] { font-size: 1.4em; }
 .gr-ui [data-ui="icon"] { display: inline-block; line-height: 1; font-size: 1.15em; }
 .gr-ui [data-ui="icon"][data-size="lg"] { font-size: 1.5em; }
 .gr-ui [data-ui="icon"][data-size="xl"] { font-size: 1.8em; }
@@ -532,9 +538,20 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .gr-ui [data-ui="row"]:has(> [data-size="thumb"]) > [data-ui="cell"]:not([data-size]) { flex: 1 1 0; }
 .gr-ui[data-ui="grid"], .gr-ui [data-ui="grid"] {
   display: grid; gap: var(--gap, 0.6em);
-  grid-template-columns: repeat(auto-fit, minmax(max(9.5em, calc((100% - (var(--cols, 2) - 1) * 0.8em) / var(--cols, 2))), 1fr));
+  /* Room for the gaps it actually has: a wider gap than allowed for drops a column. */
+  grid-template-columns: repeat(auto-fit, minmax(max(9.5em, calc((100% - (var(--cols, 2) - 1) * var(--gap, 0.6em)) / var(--cols, 2) - 0.5px)), 1fr));
 }
 .gr-ui [data-ui="divider"] { align-self: stretch; height: 1px; background: var(--panel-line); flex: none; }
+/* A table inside a card (a purchase order's lines, a sheet's cells): quiet, full width, as the chat drew it. */
+.gr-ui table { width: 100%; border-collapse: collapse; font-size: 1em; font-variant-numeric: tabular-nums; background: none; }
+.gr-ui th, .gr-ui td { padding: 0.5em 0.6em; border-bottom: 1px solid var(--panel-line); background: none; text-align: left; vertical-align: top; }
+.gr-ui th { font-weight: 500; color: var(--fg-dim); }
+.gr-ui tr:last-child td { border-bottom: 0; }
+.doc .gr-ui tbody tr:nth-child(even) td { background: none; }
+.gr-ui th:first-child, .gr-ui td:first-child { padding-left: 0; }
+.gr-ui th:last-child, .gr-ui td:last-child { padding-right: 0; }
+.gr-ui th[data-align="end"], .gr-ui td[data-align="end"], .gr-ui th[data-align="right"], .gr-ui td[data-align="right"] { text-align: right; }
+.gr-ui th[data-align="center"], .gr-ui td[data-align="center"] { text-align: center; }
 /* Polls and quizzes: options to tap; a quiz shows right or wrong, and why, once one is picked. */
 .gr-ui[data-ui="quiz"], .gr-ui [data-ui="quiz"] { display: flex; flex-direction: column; gap: 1.3em; }
 .gr-ui [data-ui="grid"] > [data-ui="box"] > [data-ui="box"]:only-child { flex: 1; }
@@ -573,6 +590,12 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 
 .scroller { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
 .scroller::-webkit-scrollbar { display: none; }
+/* Text scrolling past the top fades out before it reaches the section name and the
+   progress line, instead of being drawn under them. */
+.mode-column .scroller {
+  -webkit-mask-image: linear-gradient(180deg, transparent 38px, #000 76px);
+          mask-image: linear-gradient(180deg, transparent 38px, #000 76px);
+}
 .mode-column .doc {
   width: min(calc(var(--m) * 1ch), calc(100vw - 96px));
   margin: 0 auto; padding: 14vh 0 45vh;
