@@ -249,7 +249,9 @@ function quit() {
 function trayIcon() {
   const S = 22;
   const buf = Buffer.alloc(S * S * 4);
-  const set = (x, y) => { const i = (y * S + x) * 4; buf[i] = buf[i + 1] = buf[i + 2] = buf[i + 3] = 255; };
+  // Blue (#0070DE) to match the Yaru-blue accent of the other top-bar icons.
+  // createFromBitmap reads BGRA, so blue goes first.
+  const set = (x, y) => { const i = (y * S + x) * 4; buf[i] = 222; buf[i + 1] = 112; buf[i + 2] = 0; buf[i + 3] = 255; };
   for (let x = 4; x <= 17; x++) { set(x, 3); set(x, 18); }
   for (let y = 3; y <= 18; y++) { set(4, y); set(17, y); }
   for (let x = 7; x <= 14; x++) { set(x, 7); set(x, 10); }
