@@ -177,9 +177,31 @@ async function followUpTest(c, session, name) {
     const point = await run("const b = d.querySelector('#send-prompt').getBoundingClientRect(); return {x:b.x+b.width/2,y:b.y+b.height/2}");
     for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 }, session);
   } else await enter();
+  // Read and select a passage while the response is being fetched.
+  await sleep(450);
+  if (gpt) await run(`
+    const sc = d.querySelector('.scroller');
+    sc.scrollTop = 90;
+    const passage = [...d.querySelectorAll('.doc p')].find((p) => p.textContent.includes('Give each system'));
+    d.getSelection().selectAllChildren(passage);
+    window.reading = { sc, top: sc.scrollTop, text: d.getSelection().toString(), focused: d.activeElement };
+  `);
   for (let i = 0; i < 50; i++) {
     await sleep(200);
     if (await run("return d.querySelector('.doc').textContent.includes('next answer from the offline test')")) break;
+  }
+  if (gpt) {
+    const issue = await run(`
+      const { sc, top, text, focused } = window.reading;
+      if (!sc.isConnected || Math.abs(sc.scrollTop - top) > 1) return 'reading position moved';
+      if (!text || text !== d.getSelection().toString()) return 'selection lost';
+      if (focused !== d.activeElement) return 'focus changed';
+      const notice = d.querySelector('#answer-ready');
+      if (notice.hidden) return 'no answer notice';
+      notice.querySelector('button').click();
+      if (!notice.hidden || sc.scrollTop <= top) return 'View did not navigate';
+    `);
+    if (issue) throw Error(issue);
   }
   const result = await run("return [editor.closest('form').dataset.count, editor.closest('form').dataset.sent, input.value, d.querySelector('.doc').textContent.includes('next answer from the offline test'), d.querySelector('#follow-up [role=status]').textContent]");
   if (result[0] !== '1' || result[1] !== prompt || result[2] || !result[3]) throw Error('follow-up failed ' + JSON.stringify(result));

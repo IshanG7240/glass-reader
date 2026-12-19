@@ -499,43 +499,37 @@
   // An answer still being written when it was read: read again once it's finished.
   const WRITING = '[data-testid="stop-button"], [data-is-streaming="true"], button[aria-label="Stop generating" i], button[aria-label="Stop response" i], button[aria-label="Stop streaming" i]';
   let writingT = 0;
-  function watchWriting(submitted = false) {
+  function watchWriting() {
     clearInterval(writingT);
     const at = location.href, until = Date.now() + 15 * 60e3;
-    const follow = submitted;
     let done = 0;
     writingT = setInterval(() => {
       if (!overlayOpen() || Date.now() > until || location.href !== at || W.__gr?.st.file?.url !== at) return clearInterval(writingT);
-      if (submitted && !busy) {
-        submitted = false;
-        if (document.querySelector(WRITING)) {
-          capture({ quiet: true, follow: true });
-          return;
-        }
-      }
       done = document.querySelector(WRITING) ? 0 : done + 1;
       if (done < 2 || busy) return; // twice in a row: it can pause between steps
       clearInterval(writingT);
-      capture({ quiet: true, auto: true, follow });
+      capture({ quiet: true, auto: true });
     }, 1000);
   }
 
   // quiet: the document stays up while the page is read again, and keeps its place.
-  async function capture({ quiet = false, auto = false, follow = false } = {}) {
+  async function capture({ quiet = false, auto = false } = {}) {
     if (busy) return;
     busy = true;
+    const before = W?.__gr?.st.file;
     quiet = quiet && !!W?.__gr?.st.doc;
     emit(quiet ? 'refreshing' : 'fetching', true);
     try {
       const slow = new Promise((_, no) => setTimeout(() => no(new Error('The page took too long to answer. Try again in a moment.')), 30000));
       const read = EXTENSION ? readByExtension() : extract();
       const [page] = await Promise.race([Promise.all([read, loadFonts()]), slow]);
+      if (quiet && (!overlayOpen() || W.__gr.st.file !== before || (auto && before?.url !== location.href))) return;
       if (page.error) throw new Error(page.error);
       if (!EXTENSION && !page.chat && !page.selection && /(^|\.)(chatgpt|openai|claude|google)\.(com|ai)$/.test(location.hostname)) throw new Error('Open a ChatGPT, Claude or Gemini conversation first.');
       const { name, body } = toDoc(page);
       // A "captures" path tells the reader a chat is one: open at the latest answer.
       // The address goes along for the reader's history (a chat is found again by it).
-      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, chat: page.chat, follow, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
+      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, chat: page.chat, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
       if (page.streaming) watchWriting();
     } catch (err) {
       emit('fetchingOff');

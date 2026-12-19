@@ -114,7 +114,7 @@
           status.textContent = hint;
           toggle(false);
           emit('toast', 'Prompt submitted · checking for the reply');
-          watchWriting(true);
+          watchWriting();
           return;
         }
         throw Error('Send unconfirmed. Check the conversation before retrying.');

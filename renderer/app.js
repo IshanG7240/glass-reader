@@ -1068,33 +1068,80 @@ async function openFile(f, nav = null) {
   }
 }
 
-// The same page read again (Refresh, or an answer that has finished): nothing blanks, and
-// you stay where you were. Only someone already at the latest prompt is taken to a newer one.
+// Announce new answers without taking focus or moving the reading position.
+const answerNotice = $('#answer-ready');
+let answerTimer;
+function hideAnswer() {
+  clearTimeout(answerTimer);
+  answerNotice.hidden = true;
+}
+function answerReady() {
+  clearTimeout(answerTimer);
+  answerNotice.hidden = false;
+  answerTimer = setTimeout(hideAnswer, 6500);
+}
+answerNotice.querySelector('button').onclick = () => {
+  hideAnswer();
+  const at = st.doc?.blocks.findLastIndex((b) => b.anchor?.startsWith('gr-turn'));
+  if (at >= 0) { setPos(at); mode.goTo(at); }
+};
+
+// Keep the existing scroller and unchanged blocks, including live selections,
+// loaded pictures and controls. A changed heading needn't replace the whole chat.
+function refreshView() {
+  const article = stage.querySelector('article.doc');
+  if (!article) return setMode(S.mode);
+  const next = document.createElement('template');
+  next.innerHTML = st.html;
+  const old = [...article.children], fresh = [...next.content.children];
+  for (let i = 0; i < fresh.length; i++) {
+    if (!old[i]) article.append(fresh[i]);
+    else if (!old[i].isEqualNode(fresh[i])) old[i].replaceWith(fresh[i]);
+  }
+  for (let i = fresh.length; i < old.length; i++) old[i].remove();
+  if (mode === Book) mode.relayout();
+  updateHud();
+  updateProgress();
+}
+
 const sameText = (f) => new TextDecoder().decode(f.data).replace(/\bname="gr\w+"/g, '').replace(/\n---\n\n\*Read from [^\n]*\n$/, '');
 async function updateFile(f) {
   try {
-    if (sameText(f) === sameText(st.file)) { if (!f.auto) toast(f.streaming ? 'Up to date so far · still being written' : 'Already up to date'); return; }
+    const previous = st.file;
+    if (sameText(f) === sameText(previous)) {
+      if (previous.streaming && !f.streaming && f.chat) answerReady();
+      else if (!f.auto) toast(f.streaming ? 'Up to date so far · still being written' : 'Already up to date');
+      previous.streaming = f.streaming;
+      return;
+    }
     const doc = await parseDocument(f, () => {}, { resolveImage: imageResolver(f.path) });
     if (doc.blocks.some((b) => b.type === 'diagram')) await renderDiagrams(doc);
+    if (st.file !== previous) { for (const url of doc.urls || []) URL.revokeObjectURL(url); return; }
     if (!doc.blocks.length) throw new Error('No readable text found this time; keeping what was here.');
     const turnsOf = (bs) => bs.flatMap((b, i) => (b.anchor?.startsWith('gr-turn') ? [i] : []));
-    const was = { blocks: st.doc.blocks, pos: st.pos, top: blockEl(st.pos)?.getBoundingClientRect().top, playing: st.playing,
+    const pos = mode.sc ? probeBlock(mode.readY()) ?? st.pos : st.pos;
+    const was = { blocks: st.doc.blocks, pos, top: blockEl(pos)?.getBoundingClientRect().top, playing: st.playing,
+      chunk: st.chunk - chunkForBlock(pos),
       checked: [...stage.querySelectorAll('.gr-ui input')].map((x) => x.checked) };
     await loadDoc(doc, f, null, (bs) => {
       const a = turnsOf(was.blocks), b = turnsOf(bs);
       a.forEach((i, k) => { if (was.blocks[i].open && b[k] != null) bs[b[k]].open = true; }); // unfolded prompts stay so
-      if (b.length > a.length && a.length && (f.follow || was.pos >= a[a.length - 1])) return b[b.length - 1];
       const id = (x) => `${x?.type}:${x?.text || x?.src || ''}`, mine = id(was.blocks[was.pos]);
       if (id(bs[was.pos]) === mine) return was.pos;
       const near = bs.flatMap((x, i) => (id(x) === mine ? [i] : [])).sort((x, y) => Math.abs(x - was.pos) - Math.abs(y - was.pos))[0];
       return near ?? Math.min(was.pos, bs.length - 1);
     });
+    if ((mode === Focus || mode === Cinema) && was.chunk > 0) {
+      const next = chunkForBlock(st.pos) + was.chunk;
+      if (st.chunks[next]?.block === st.pos) jumpChunk(next);
+    }
     const now = blockEl(st.pos)?.getBoundingClientRect().top;
     if (mode.sc && was.top != null && now != null && st.doc.blocks[st.pos].text === was.blocks[was.pos].text) mode.sc.scrollTop += now - was.top;
     [...stage.querySelectorAll('.gr-ui input')].forEach((x, i) => { if (was.checked[i]) x.checked = true; });
     if (was.playing) play();
     const more = turnsOf(st.doc.blocks).length - turnsOf(was.blocks).length;
-    toast(f.auto ? 'The answer is finished' : more > 0 ? `${more} new prompt${more > 1 ? 's' : ''} at the end` : f.streaming ? 'Updated · still being written' : 'Updated');
+    if (f.chat && !f.streaming && (f.auto || more > 0 || previous.streaming)) answerReady();
+    else if (!f.auto) toast(f.streaming ? 'Updated · still being written' : 'Updated');
   } catch (err) {
     console.error(err);
     if (!f.auto) toast(err.message || String(err), true);
@@ -1139,6 +1186,7 @@ async function loadDoc(doc, f, nav = null, place = null) {
     else { st.back.push(st.file); st.fwd = []; }
     st.back = st.back.slice(-BACK_MAX);
   }
+  if (!place) hideAnswer();
   st.file = f;
   api?.documentChanged?.(f);
   tidyTurns(doc);
@@ -1162,14 +1210,14 @@ async function loadDoc(doc, f, nav = null, place = null) {
   if (at != null) st.pos = clamp(at, 0, doc.blocks.length - 1);
   body.classList.remove('no-doc');
   $('#welcome').hidden = true;
-  $('#help').hidden = true;
+  if (!place) $('#help').hidden = true;
   $('#v-title').textContent = doc.title;
   document.title = `${doc.title} — Glass Reader`;
   const h = historyEntry(doc, f, isChat, fromClaude);
   st.histId = h?.id || null;
   if (h) hist.record({ ...h, pct: Math.round(st.cum[st.pos] / st.total * 100) });
-  await document.fonts.ready;
-  setMode(S.mode);
+  if (place) refreshView();
+  else { await document.fonts.ready; setMode(S.mode); }
   console.info(`opened "${doc.title}": ${doc.blocks.length} blocks, ${st.chunks.length} chunks, mode ${S.mode}, at block ${st.pos}, ${doc.blocks.filter((b) => b.type === 'table').length} tables, ${doc.blocks.filter((b) => b.type === 'img').length} images`);
   if (place) { /* updateFile says what changed */ }
   else if (f.gaps) toast(`${f.gaps} part${f.gaps > 1 ? 's' : ''} of this chat couldn’t be read · marked in the text`);
