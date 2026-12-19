@@ -41,7 +41,7 @@ const gptConversation = (title) => {
   const add = (id, role, parts) => { mapping[id] = { id, parent, message: { id, author: { role }, recipient: 'all', channel: role === 'assistant' ? 'final' : undefined, content: { content_type: 'text', parts } } }; parent = id; };
   add(ids[0], 'user', [ASK1]);
   // The last part is of a kind no reader has seen.
-  add(ids[1], 'assistant', [`${INTRO}\n\n${CARD_SRC}\n\n${OUTRO}`, { content_type: 'fancy_note', title: 'Rule of thumb', text: 'Keep a fifth of every disk empty.' }]);
+  add(ids[1], 'assistant', [`${INTRO}\n\n${CARD_SRC}\n\n${OUTRO}\n\nEstimated remaining capacity after installation is 327 GB.`, { content_type: 'fancy_note', title: 'Rule of thumb', text: 'Keep a fifth of every disk empty.' }]);
   add(ids[2], 'user', [ASK2]);
   add(ids[3], 'assistant', [`${CHECKS.map((c) => `- ${c}`).join('\n')}\n\n{@body const [ok,setOk]=DIL.useState(false)}\n{#if ok}\n<text>All checks are done already.</text>\n{:else}\n<text>Three checks are still open.</text>\n{/if}`]);
   return { title, current_node: parent, mapping };
@@ -49,15 +49,20 @@ const gptConversation = (title) => {
 const checksHtml = `<ul>${CHECKS.map((c) => `<li>${c}</li>`).join('')}</ul><div>Three checks are still open.</div>`;
 
 // ChatGPT as its page is now; a third answer is being written, which its API doesn't have.
+// Small live results and controls can be the only evidence of the current view.
+const settings = `<div role="tablist"><button role="tab" aria-selected="false">Old</button><button role="tab" aria-selected="true">Revised</button></div>
+<button aria-pressed="true">Binary units</button><button aria-pressed="false">Decimal units</button>
+<div role="switch" aria-label="Backups" aria-checked="true"></div>
+<output>42 GB</output><input type="password" value="hidden-secret">`;
 const gptNow = page('Disk split | ChatGPT', `<main><div data-app-action-timeline-scroll style="height:100vh;overflow-y:auto">
-${[[ASK1, `<p>${INTRO}</p>${card(7)}<p>${OUTRO}</p><p>Keep a fifth of every disk empty.</p>`, 0], [ASK2, checksHtml, 2]].map(([q, a, i]) => `<div data-virtualized-turn><div data-chatgpt-search-message-ids="${ids[i]}"><div data-user-message-bubble>${q}</div></div></div>
-<div data-virtualized-turn><div data-turn-activity-window>Thought about the disk for a while</div><div data-chatgpt-selection-message-id="${ids[i + 1]}"><div data-markdown-text-style="assistant-message">${a}</div></div><button>Copy</button></div>`).join('\n')}
+${[[ASK1, `<p>${INTRO}</p>${card(7)}<p>${OUTRO}</p><p>Estimated remaining capacity after installation is 247 GB.</p><p>Keep a fifth of every disk empty.</p>`, 0], [ASK2, checksHtml + settings, 2]].map(([q, a, i]) => `<div data-virtualized-turn><div data-chatgpt-search-message-ids="${ids[i]}"><div data-user-message-bubble>${q}</div></div></div>
+<div data-virtualized-turn><div data-turn-activity-window>Thought about the disk for a while</div><div data-chatgpt-selection-message-id="${ids[i + 1]}"><div ${i ? 'class="new-layout"' : 'data-markdown-text-style="assistant-message"'}>${a}</div></div><button>Copy</button></div>`).join('\n')}
 <div data-virtualized-turn><div><div data-user-message-bubble>Which of the two goes first?</div></div></div>
 <div data-virtualized-turn><div><div data-markdown-text-style="assistant-message"><p>Windows goes first, because its installer overwrites the start-up entry.</p></div></div></div>
 <button aria-label="Stop generating">■</button><div style="height:900px"></div></div></main>`);
 // The same chat after a redesign that renamed everything.
 const gptRenamed = page('Disk split, renamed | ChatGPT', `<nav><a href="/c/1">${ASK1}</a><a href="/c/2">Another chat</a></nav><main><div class="zq1">
-${[[ASK1, `<p>${INTRO}</p>${card(7, 'zq')}<p>${OUTRO}</p><p>Keep a fifth of every disk empty.</p>`], [ASK2, checksHtml]].map(([q, a]) => `<section class="zq2"><div class="zq3"><span>${q}</span></div></section><section class="zq2"><div class="zq4">${a}</div><button>Copy</button></section>`).join('\n')}</div></main>`);
+${[[ASK1, `<p>${INTRO}</p>${card(7, 'zq')}<p>${OUTRO}</p><p>Estimated remaining capacity after installation is 247 GB.</p><p>Keep a fifth of every disk empty.</p>`], [ASK2, checksHtml]].map(([q, a]) => `<section class="zq2"><div class="zq3"><span>${q}</span></div></section><section class="zq2"><div class="zq4">${a}</div><button>Copy</button></section>`).join('\n')}</div></main>`);
 
 // Claude: a kind of block nobody knows, and a chart only the page has.
 const CLAUDE = '22222222-aaaa-4bbb-8ccc-00000000000a', CQ = 'Chart my running distances and tell me what stands out.';
@@ -120,9 +125,9 @@ exports.routes = {
   ],
 };
 exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine], ['board.example', discussion], ['rain.example', explorer]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
-const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['60 GiB', 'All checks are done', 'Copy'], once: [INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
+const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['327 GB', '60 GiB', 'All checks are done', 'Copy'], once: ['247 GB', INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
 exports.cases = {
-  'chatgpt-now': { url: `https://chatgpt.com/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first'], absent: [...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
+  'chatgpt-now': { url: `https://chatgpt.com/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first', 'Showing: Revised', 'Binary units', 'Backups: on', '42 GB'], absent: ['hidden-secret', 'Decimal units', ...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
   'chatgpt-renamed': { url: `https://chatgpt.com/c/${G2}`, turns: 2, ...GPT_TEXT, absent: [...GPT_TEXT.absent, 'Another chat'] },
   'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'twenty-one kilometres'], imgs: 1 },
   'other-chat': { url: 'https://sprout.example/', turns: 2, text: ['When do I plant the beans', 'After the last frost', 'Two weeks later', '100 GiB', '(1 to 12)'], absent: ['Regenerate', 'Pricing'], once: ['After the last frost', 'Linux side'], imgs: 2, ui: 1 },

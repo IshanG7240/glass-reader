@@ -1451,7 +1451,12 @@ async function extract() {
     const label = (el.getAttribute('aria-label') || byId || el.labels?.[0]?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
     const tag = el.localName, role = el.getAttribute('role');
     let v = '';
-    if (tag === 'select') v = [...el.selectedOptions].map((o) => o.textContent.trim()).join(', ');
+    if (tag === 'output') v = el.value.trim();
+    else if (tag === 'select') v = [...el.selectedOptions].map((o) => o.textContent.trim()).join(', ');
+    else if (el.getAttribute('aria-pressed') === 'true' || (role === 'tab' && el.getAttribute('aria-selected') === 'true')) {
+      const selected = label || el.textContent.trim();
+      return selected ? 'Selected: ' + selected : '';
+    }
     else if (role === 'tablist') v = el.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() || '';
     else if (role === 'slider' || role === 'spinbutton') v = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow') || '';
     else if (role === 'switch') v = el.checked || el.getAttribute('aria-checked') === 'true' ? 'on' : 'off';
@@ -1528,7 +1533,7 @@ async function extract() {
           s.append(`${n.checked || n.getAttribute('aria-checked') === 'true' ? '☑' : '☐'} ${t === 'input' ? '' : n.textContent.trim()} `);
           return s;
         }
-        if (/^(input|select|textarea)$/.test(t) || /^(slider|spinbutton|switch|tablist)$/.test(role)) {
+        if (/^(input|select|textarea|output)$/.test(t) || /^(slider|spinbutton|switch|tablist|tab)$/.test(role) || n.hasAttribute('aria-pressed')) {
           const v = controlText(n);
           if (!v) return null;
           const s = document.createElement('span');
@@ -1705,7 +1710,7 @@ async function extract() {
     walk(b);
     return out.filter((x) => x.textContent.trim() || x.matches('svg, img') || x.querySelector('svg, img, [data-ui]'));
   };
-  const answerCopy = (n) => lowerHeads(clean(tidyCites(liveCopy(chat.body(n), true))));
+  const answerCopy = (n) => lowerHeads(clean(tidyCites(liveCopy(chat.body(n), true, chat === GPT_DOM ? '[data-turn-activity-window]' : ''))));
 
   // One answer, from the API (Markdown) and from the page: the Markdown, with what only
   // the page has put in its place. A card that shows something else now than its source
@@ -1724,17 +1729,38 @@ async function extract() {
     const full = hay + norm(mdPlain(extra.join('\n')));
     const at = (i) => { let k = 0; while (k < blocks.length - 1 && starts[k + 1] <= i) k++; return k; };
     const shown = parts.map((u) => ({ u, segs: leaves(u).map(([el, t]) => ({ el, t, n: norm(t) })).filter((s) => s.n && !(known && s.n.length > 11 && hasText(s.n, known))) }));
+    // Controls describe live state. Keep them separate from prose so they cannot
+    // swamp the overlap test or falsely anchor a card to an unrelated number.
+    for (const part of shown) {
+      part.controls = [...part.u.querySelectorAll('[data-ctl]')].filter((c) => !full.includes(norm(c.textContent)));
+    }
     const size = (xs) => xs.reduce((k, s) => k + s.n.length, 0);
     const all = shown.flatMap((x) => x.segs), total = size(all);
     const mdPics = blocks.reduce((k, b) => k + b.pics, 0) + extra.length;
     // Nearly nothing of what's on screen came through: take the page's version whole.
     if (total > 1 && size(all.filter((s) => hasText(s.n, full))) < total * 0.3) {
-      const mine = shown.filter((x) => x.segs.length || drawnIn(x.u) || x.u.matches('img') || x.u.querySelector('img, [data-math]'));
+      const mine = shown.filter((x) => x.controls.length || x.segs.length || drawnIn(x.u) || x.u.matches('img') || x.u.querySelector('img, [data-math]'));
       res.md = [...mine.map((x) => put(x.u)), ...(mdPics > extra.length ? [md] : [])].join('\n\n');
       res.found = mine.length;
       return res;
     }
+    // When a computed paragraph changes only its numbers, fuzzy text matching
+    // would keep the old result. Match a unique label, preserving richer source
+    // blocks (code, links, equations and lists) and ambiguous repeated rows.
+    const numericLabel = (t) => t.normalize('NFKC').replace(/[−+-]?\d+(?:[.,]\d+)*/g, '#').replace(/\s+/g, ' ').trim();
+    const values = new Map(), visibleLabels = new Set();
+    for (const b of blocks) {
+      if (!/\d/.test(b.raw) || /[\n<>$*#_~\x60\[\]]|^(?:[-+]|\d+\.)\s/.test(b.raw)) continue;
+      const label = numericLabel(b.raw);
+      if (norm(label).length >= 8) values.set(label, values.has(label) ? null : b);
+    }
     const head = [];
+    if (values.size) for (const { u } of shown) {
+      if (u.localName !== 'p') continue;
+      const label = numericLabel(u.textContent);
+      if (visibleLabels.has(label)) values.delete(label);
+      visibleLabels.add(label);
+    }
     const add = (k, html) => {
       const gap = /<svg\b|<img\b/.test(html) ? blocks.find((b) => b.raw.includes(CHART_GAP)) : null;
       if (gap) gap.raw = gap.raw.replace(CHART_GAP, () => `\n\n${html}\n\n`);
@@ -1742,8 +1768,17 @@ async function extract() {
       res.found++;
     };
     let cur = -1, lost = Math.max(0, parts.reduce((k, u) => k + drawnIn(u), 0) - mdPics); // drawings the Markdown doesn't have
-    for (const { u, segs } of shown) {
+    for (const { u, segs, controls } of shown) {
       const isUi = u.hasAttribute('data-ui'), art = drawnIn(u);
+      if (values.size && u.localName === 'p' && segs.length === 1 && !controls.length && !art && !u.querySelector('img, [data-math], code, a')) {
+        const label = numericLabel(u.textContent), b = values.get(label);
+        if (b && b.raw !== u.textContent.trim()) {
+          b.raw = put(u);
+          cur = Math.max(cur, blocks.indexOf(b));
+          res.found++;
+          continue;
+        }
+      }
       const photos = !mdPics && !art && (u.matches('img') || !!u.querySelector('img'));
       const from = cur > 0 ? starts[cur] : 0;
       for (const s of segs) {
@@ -1762,7 +1797,7 @@ async function extract() {
         const moved = [...countNums(segs.map((s) => s.t).join(' '))].some(([n, k]) => k > (nums.get(n) || 0));
         const miss = segs.filter((s) => (s.n.length < 4 ? ![...wordsOf(s.t)].every((x) => rw.has(x)) : !hasText(s.n, rn)));
         const undrawn = art > 0 && lost > 0 && !region.some((b) => b.pics);
-        if (!miss.length && !moved && !undrawn) continue;
+        if (!miss.length && !moved && !undrawn && !controls.length) continue;
         if (undrawn) lost -= art;
         // The page's version replaces the source's when they are the same thing.
         const un = norm(u.textContent), rpics = region.reduce((k, b) => k + b.pics, 0);
@@ -1772,17 +1807,20 @@ async function extract() {
           region.forEach((b, i) => { b.raw = i ? '' : put(u); });
           res.found++;
         } else if (miss.some((s) => s.n.length >= 12) || undrawn || moved) add(z, put(u));
+        else if (controls.length) add(z, controls.map(put).join('\n\n'));
         continue;
       }
       if (isUi || !hits.length) {
         const there = segs.length > 0 && segs.every((s) => hasText(s.n, full));
         const draw = art > 0 && lost > 0;
         if (draw) lost -= art;
-        else if (there || (!photos && size(segs) < 16)) continue;
+        else if (controls.length && there) { add(cur, controls.map(put).join('\n\n')); continue; }
+        else if (!controls.length && (there || (!photos && size(segs) < 16))) continue;
         add(cur, put(u));
         continue;
       }
       // Prose: only the passages that are missing.
+      if (controls.length) add(Math.max(...hits), controls.map(put).join('\n\n'));
       const gone = segs.filter((s) => s.at == null && s.n.length >= 16 && !hasText(s.n, full));
       if (u.localName === 'table' && gone.length) { cur = Math.max(cur, ...hits); add(cur, put(u)); continue; }
       for (const s of segs) {
@@ -1839,7 +1877,10 @@ async function extract() {
       while (n !== root && !xs.every((x) => n.contains(x.el))) n = n.parentElement;
       if (foreign.some((f) => n.contains(f))) return [];
       // A widget may stand beside the text: as much around it as is this answer's alone.
-      if (foreign.length) while (n.parentElement && n.parentElement !== root && !foreign.some((f) => n.parentElement.contains(f))) n = n.parentElement;
+      // Stop at the message boundary. Outside it there may be a separate
+      // activity timeline, tools or a neighbouring response without text.
+      const boundary = chat === GPT_DOM && n.closest(GPT_ID_SEL);
+      if (foreign.length) while (n !== boundary && n.parentElement && n.parentElement !== root && !foreign.some((f) => n.parentElement.contains(f))) n = n.parentElement;
       return [{ prompt: t.prompt, nodes: [n], ids: [], turn: t }];
     });
   };
@@ -1859,6 +1900,9 @@ async function extract() {
       const a = key(t.prompt), b = key(l.prompt);
       return !!a && !!b && (a === b || (Math.min(a.length, b.length) > 11 && (a.startsWith(b) || b.startsWith(a))));
     };
+    // One conversation can contain both traditional messages and new widgets.
+    // Only pay for a text search when a matched prompt is missing its answer.
+    let byText;
     let k = turns.length - 1, newest = -1;
     for (let d = live.length - 1; d >= 0; d--) {
       const l = live[d];
@@ -1867,9 +1911,17 @@ async function extract() {
       if (m < 0) continue;
       newest = Math.max(newest, d);
       k = m - 1;
-      if (!l.nodes.length) continue;
       const t = turns[m];
       try {
+        if (!l.nodes.length && t.answers.length) {
+          byText ??= new Map(turnsByText(turns).map((x) => [x.turn, x.nodes]));
+          const candidate = byText.get(t);
+          if (candidate && !live.some((other) => other.nodes.some((n) => n.contains(candidate[0]) || candidate[0].contains(n)))) {
+            l.nodes = candidate;
+            st.byText = (st.byText || 0) + 1;
+          }
+        }
+        if (!l.nodes.length) continue;
         const r = reconcile(t.answers.join('\n\n---\n\n'), l.nodes, { known: norm(t.known), extra: t.extras || [] });
         if (r.found) t.answers = [r.md];
         st.seen++;
