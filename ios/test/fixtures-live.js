@@ -41,7 +41,7 @@ const gptConversation = (title) => {
   const add = (id, role, parts) => { mapping[id] = { id, parent, message: { id, author: { role }, recipient: 'all', channel: role === 'assistant' ? 'final' : undefined, content: { content_type: 'text', parts } } }; parent = id; };
   add(ids[0], 'user', [ASK1]);
   // The last part is of a kind no reader has seen.
-  add(ids[1], 'assistant', [`${INTRO}\n\n${CARD_SRC}\n\n${OUTRO}\n\nEstimated remaining capacity after installation is 327 GB.`, { content_type: 'fancy_note', title: 'Rule of thumb', text: 'Keep a fifth of every disk empty.' }]);
+  add(ids[1], 'assistant', [`${INTRO}\n\n${CARD_SRC}\n\n${OUTRO}\n\nEstimated remaining capacity after installation is 327 GB.`, { content_type: 'fancy_note', title: 'Rule of thumb', text: 'Keep a fifth of every disk empty.' }, { content_type: 'capacity_report', rows: [{ label: 'Unused sectors', value: 0 }, { label: 'Delta', value: -2.5, unit: 'GiB' }] }]);
   add(ids[2], 'user', [ASK2]);
   add(ids[3], 'assistant', [`${CHECKS.map((c) => `- ${c}`).join('\n')}\n\n{@body const [ok,setOk]=DIL.useState(false)}\n{#if ok}\n<text>All checks are done already.</text>\n{:else}\n<text>Three checks are still open.</text>\n{/if}`]);
   return { title, current_node: parent, mapping };
@@ -67,15 +67,17 @@ ${[[ASK1, `<p>${INTRO}</p>${card(7, 'zq')}<p>${OUTRO}</p><p>Estimated remaining 
 // Claude: a kind of block nobody knows, and a chart only the page has.
 const CLAUDE = '22222222-aaaa-4bbb-8ccc-00000000000a', CQ = 'Chart my running distances and tell me what stands out.';
 const C1 = 'Here is every week since the spring, with the longest run marked.', C2 = 'The jump in week nine stands out, and it is also when your rest days stopped.';
+// A stored picture must not count as the chart, or hide an inaccessible embed.
+const PHOTO = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 const claudeConversation = {
   name: 'Running', current_leaf_message_uuid: 'm2', chat_messages: [
     { uuid: 'm1', parent_message_uuid: 'root', sender: 'human', content: [{ type: 'text', text: CQ }] },
-    { uuid: 'm2', parent_message_uuid: 'm1', sender: 'assistant', content: [{ type: 'thinking', thinking: 'Look at the weeks one by one.' }, { type: 'text', text: C1 }, { type: 'novel_card', title: 'Longest run', body: 'Week nine, twenty-one kilometres in one go.' }, { type: 'text', text: C2 }] },
+    { uuid: 'm2', parent_message_uuid: 'm1', sender: 'assistant', content: [{ type: 'thinking', thinking: 'Look at the weeks one by one.' }, { type: 'text', text: C1 + '\n\n![Route](' + PHOTO + ')' }, { type: 'novel_card', title: 'Longest run', body: 'Week nine, twenty-one kilometres in one go.' }, { type: 'text', text: C2 }] },
   ],
 };
 const DRAW = (id) => script(`const c=document.getElementById('${id}'),g=c.getContext('2d');g.fillStyle='#378add';[40,70,55,90].forEach((h,i)=>g.fillRect(20+i*60,100-h,40,h));`);
 const claudePage = page('Running - Claude', `<main><div data-testid="user-message"><p>${CQ}</p></div>
-<div data-is-streaming="false"><div>Look at the weeks one by one.</div><div class="standard-markdown"><p>${C1}</p></div><canvas id="runs" width="300" height="120"></canvas><div>Week nine, twenty-one kilometres in one go.</div><div class="standard-markdown"><p>${C2}</p></div></div></main>${DRAW('runs')}`);
+<div data-is-streaming="false"><div>Look at the weeks one by one.</div><div class="standard-markdown"><p>${C1}</p></div><img src="${PHOTO}" width="80" height="60"><canvas id="runs" width="300" height="120"></canvas><iframe title="Training map" width="300" height="100" srcdoc=""></iframe><div>Week nine, twenty-one kilometres in one go.</div><div class="standard-markdown"><p>${C2}</p></div></div></main>${DRAW('runs')}`);
 
 // A chat site the reader has never heard of.
 const otherChat = page('Garden plans', `<header>Sprout <a href="/pricing">Pricing</a></header><main><div class="chat-log">
@@ -125,11 +127,11 @@ exports.routes = {
   ],
 };
 exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine], ['board.example', discussion], ['rain.example', explorer]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
-const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['327 GB', '60 GiB', 'All checks are done', 'Copy'], once: ['247 GB', INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
+const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['327 GB', '60 GiB', 'All checks are done', 'Copy'], once: ['Unused sectors: 0', 'Delta: -2.5 GiB', '247 GB', INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
 exports.cases = {
   'chatgpt-now': { url: `https://chatgpt.com/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first', 'Showing: Revised', 'Binary units', 'Backups: on', '42 GB'], absent: ['hidden-secret', 'Decimal units', ...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
   'chatgpt-renamed': { url: `https://chatgpt.com/c/${G2}`, turns: 2, ...GPT_TEXT, absent: [...GPT_TEXT.absent, 'Another chat'] },
-  'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'twenty-one kilometres'], imgs: 1 },
+  'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'Training map', 'twenty-one kilometres'], imgs: 2, exactImgs: 2 },
   'other-chat': { url: 'https://sprout.example/', turns: 2, text: ['When do I plant the beans', 'After the last frost', 'Two weeks later', '100 GiB', '(1 to 12)'], absent: ['Regenerate', 'Pricing'], once: ['After the last frost', 'Linux side'], imgs: 2, ui: 1 },
   dashboard: { url: 'https://solar.example/', turns: 0, text: ['18.4 kWh', 'Sold today', '180 GiB', '(1 to 12)', 'The east side is in shade'], absent: ['Sign out of monitor', 'Secret maintenance'], once: ['18.4 kWh', 'The east side is in shade'], imgs: 1, ui: 2 },
   magazine: { url: 'https://craft.example/', turns: 0, text: [...topics.map((t) => `The ${t} chapter`), 'The last firing of the year'], once: ['The clay chapter', 'The last firing', '417'], imgs: 1 },
@@ -145,6 +147,7 @@ exports.problems = (name, text, n) => {
     ...(c.text || []).filter((x) => !has(x)).map((x) => `missing: ${x}`),
     ...(c.absent || []).filter(has).map((x) => `should not be there: ${x}`),
     ...(c.once || []).filter((x) => has(x) !== 1).map((x) => `${has(x)} times: ${x}`),
+    ...(c.exactImgs && n.imgs !== c.exactImgs ? [`expected exactly ${c.exactImgs} pictures, got ${n.imgs}`] : []),
     ...((n.imgs || 0) < (c.imgs || 0) ? [`${n.imgs} of ${c.imgs} pictures`] : []),
     ...((n.ui || 0) < (c.ui || 0) ? [`${n.ui} of ${c.ui} cards`] : []),
   ];

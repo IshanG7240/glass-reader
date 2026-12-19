@@ -110,7 +110,6 @@ async function run(name, url, [w, h]) {
   })()`);
   await shot('2-reader');
   fs.writeFileSync(path.join(OUT, `${name}.txt`), state.dump || ''); // what the reader made of it, block by block
-  delete state.dump;
 
   // Scroll to the top of the conversation, to see the earlier turns.
   await js('scroll', `document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument.querySelector('.scroller')?.scrollTo(0, 0)`);
@@ -167,9 +166,13 @@ app.whenReady().then(async () => {
       const want = F.expectTypes?.[site] || {};
       const typesOk = Object.entries(want).every(([t, n]) => (state.count?.[t] || 0) >= n);
       const bad = F.live.problems(site, state.text || '', { imgs: state.imgs, ui: state.ui });
+      if (site === 'claude-now' && !/img +data:image\/gif[^\n]*Route\nimg +data:image\/png[^\n]*\np +.*Training map/.test(state.dump)) {
+        bad.push('Expected the route photo, live chart and map notice in page order');
+      }
       if (state.refresh && state.refresh !== 'ok') bad.push(`refresh: ${state.refresh}`);
       errors.push(...bad);
       const textOk = (F.expectText?.[site] || []).every((x) => (state.text || '').includes(x)) && (!F.expectHead?.[site] || state.head === F.expectHead[site]);
+      delete state.dump;
       delete state.count;
       delete state.text;
       const ok = typesOk && textOk && state.shown && state.blocks > 5 && state.turns === F.expectTurns[site] && state.imgs >= (F.expectImages[site] || 0) && state.longest < 1500 && !state.raw && !state.junk.length && state.closed && !errors.length;

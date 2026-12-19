@@ -1440,6 +1440,7 @@ async function extract() {
       g.fillRect(0, 0, t.width, t.height);
       const img = document.createElement('img');
       img.setAttribute('src', t.toDataURL('image/png'));
+      img.setAttribute('data-canvas', '1'); // capture provenance, removed by slim
       img.setAttribute('alt', c.getAttribute('aria-label') || '');
       return img;
     } catch { return null; }
@@ -1516,7 +1517,11 @@ async function extract() {
         if (w < 200 || h < 80) return null;
         let inner = null;
         try { inner = n.contentDocument?.body; } catch { /* another site's */ }
-        if (inner?.textContent.trim()) { const d = document.createElement('div'); d.append(...[...inner.childNodes].map(copy).filter(Boolean)); return d; }
+        if (inner) {
+          const d = document.createElement('div');
+          d.append(...[...inner.childNodes].map(copy).filter(Boolean));
+          if (d.textContent.trim() || d.querySelector('svg, img, [data-math]')) return d;
+        }
         return ui ? gapNote(`An interactive part${n.title ? ` (“${n.title.slice(0, 60)}”)` : ''} can only be seen on the page itself`) : null;
       }
       if (t === 'img') {
@@ -1674,8 +1679,12 @@ async function extract() {
     end();
     return out;
   };
-  const DRAWN = 'svg, [data-gap], img[src^="data:image/png"]'; // drawings (a canvas is a PNG by now)
-  const drawnIn = (u) => (u.matches(DRAWN) ? 1 : u.querySelectorAll(DRAWN).length);
+  // Match like with like. A stored photo or a text artifact cannot account
+  // for a live canvas, and an inaccessible embed always needs its own notice.
+  const visuals = (u) => {
+    const sel = 'svg, img, [data-gap]';
+    return u.matches(sel) ? [u] : [...u.querySelectorAll(sel)].filter((n) => !n.parentElement.closest(sel));
+  };
   const LEAF = /^(p|li|h[1-6]|td|th|pre|dt|dd|summary|figcaption|caption|blockquote|div|section|article|text)$/;
   // The text of a copy, passage by passage: [element, its own text].
   const leaves = (u) => {
@@ -1722,25 +1731,47 @@ async function extract() {
     const res = { md, found: 0, gaps: 0 };
     if (!parts.length) return res;
     const put = (el) => { const x = slim(el.cloneNode(true)); res.gaps += x.matches('[data-gap]') ? 1 : x.querySelectorAll('[data-gap]').length; return flatHtml(x); };
-    const blocks = mdBlocks(md).map((raw) => { const plain = mdPlain(raw); return { raw, plain, n: norm(plain), pics: (raw.match(/<svg\b|!\[|<img\b/g) || []).length, after: [] }; });
+    // Keep the source block for each visual, so a matched picture also
+    // anchors any page-only figures that follow it. Ignore code examples.
+    const vectors = [], photos = [];
+    const blocks = mdBlocks(md).map((raw, i) => {
+      const plain = mdPlain(raw);
+      let pics = 0;
+      if (!/^\s*(?:~~~|\x60{3})/.test(raw)) {
+        for (const m of raw.matchAll(/<svg\b|!\[[^\]]*\]\(|<img\b/gi)) {
+          (/^<svg/i.test(m[0]) ? vectors : photos).push(i);
+          pics++;
+        }
+      }
+      return { raw, plain, n: norm(plain), pics, after: [] };
+    });
     const starts = [];
     let hay = '';
     for (const b of blocks) { starts.push(hay.length); hay += b.n; }
     const full = hay + norm(mdPlain(extra.join('\n')));
     const at = (i) => { let k = 0; while (k < blocks.length - 1 && starts[k + 1] <= i) k++; return k; };
     const shown = parts.map((u) => ({ u, segs: leaves(u).map(([el, t]) => ({ el, t, n: norm(t) })).filter((s) => s.n && !(known && s.n.length > 11 && hasText(s.n, known))) }));
-    // Controls describe live state. Keep them separate from prose so they cannot
-    // swamp the overlap test or falsely anchor a card to an unrelated number.
+    let vectorIndex = 0, photoIndex = 0;
     for (const part of shown) {
+      part.media = visuals(part.u);
+      part.anchor = -1;
+      part.missing = part.media.filter((el) => {
+        if (el.matches('[data-canvas], [data-gap]')) return true;
+        const index = el.localName === 'svg' ? vectors[vectorIndex++] : photos[photoIndex++];
+        if (index == null) return true;
+        part.anchor = Math.max(part.anchor, index);
+        return false;
+      });
+      // Control values must not anchor a card to an unrelated number.
       part.controls = [...part.u.querySelectorAll('[data-ctl]')].filter((c) => !full.includes(norm(c.textContent)));
     }
     const size = (xs) => xs.reduce((k, s) => k + s.n.length, 0);
     const all = shown.flatMap((x) => x.segs), total = size(all);
-    const mdPics = blocks.reduce((k, b) => k + b.pics, 0) + extra.length;
+    const hasSourceImages = vectors.length || photos.length;
     // Nearly nothing of what's on screen came through: take the page's version whole.
     if (total > 1 && size(all.filter((s) => hasText(s.n, full))) < total * 0.3) {
-      const mine = shown.filter((x) => x.controls.length || x.segs.length || drawnIn(x.u) || x.u.matches('img') || x.u.querySelector('img, [data-math]'));
-      res.md = [...mine.map((x) => put(x.u)), ...(mdPics > extra.length ? [md] : [])].join('\n\n');
+      const mine = shown.filter((x) => x.controls.length || x.segs.length || x.media.length || x.u.querySelector('[data-math]'));
+      res.md = [...mine.map((x) => put(x.u)), ...(hasSourceImages ? [md] : [])].join('\n\n');
       res.found = mine.length;
       return res;
     }
@@ -1762,14 +1793,15 @@ async function extract() {
       visibleLabels.add(label);
     }
     const add = (k, html) => {
-      const gap = /<svg\b|<img\b/.test(html) ? blocks.find((b) => b.raw.includes(CHART_GAP)) : null;
+      const gap = /<svg\b|<img\b[^>]*src="data:image\/png/.test(html) ? blocks.find((b) => b.raw.includes(CHART_GAP)) : null;
       if (gap) gap.raw = gap.raw.replace(CHART_GAP, () => `\n\n${html}\n\n`);
       else (k < 0 ? head : blocks[k].after).push(html);
       res.found++;
     };
-    let cur = -1, lost = Math.max(0, parts.reduce((k, u) => k + drawnIn(u), 0) - mdPics); // drawings the Markdown doesn't have
-    for (const { u, segs, controls } of shown) {
-      const isUi = u.hasAttribute('data-ui'), art = drawnIn(u);
+    let cur = -1;
+    for (const { u, segs, controls, media, missing, anchor } of shown) {
+      if (!segs.length) cur = Math.max(cur, anchor);
+      const isUi = u.hasAttribute('data-ui'), art = media.length;
       if (values.size && u.localName === 'p' && segs.length === 1 && !controls.length && !art && !u.querySelector('img, [data-math], code, a')) {
         const label = numericLabel(u.textContent), b = values.get(label);
         if (b && b.raw !== u.textContent.trim()) {
@@ -1779,7 +1811,6 @@ async function extract() {
           continue;
         }
       }
-      const photos = !mdPics && !art && (u.matches('img') || !!u.querySelector('img'));
       const from = cur > 0 ? starts[cur] : 0;
       for (const s of segs) {
         if (s.n.length < 8) continue;
@@ -1796,14 +1827,13 @@ async function extract() {
         const rp = region.map((b) => b.plain).join(' '), rn = region.map((b) => b.n).join(''), rw = wordsOf(rp), nums = countNums(rp);
         const moved = [...countNums(segs.map((s) => s.t).join(' '))].some(([n, k]) => k > (nums.get(n) || 0));
         const miss = segs.filter((s) => (s.n.length < 4 ? ![...wordsOf(s.t)].every((x) => rw.has(x)) : !hasText(s.n, rn)));
-        const undrawn = art > 0 && lost > 0 && !region.some((b) => b.pics);
+        const undrawn = missing.length > 0;
         if (!miss.length && !moved && !undrawn && !controls.length) continue;
-        if (undrawn) lost -= art;
         // The page's version replaces the source's when they are the same thing.
         const un = norm(u.textContent), rpics = region.reduce((k, b) => k + b.pics, 0);
         let n = 0, hit = 0;
         for (let i = 0; i + 8 <= rn.length; i += 4) { n++; if (un.includes(rn.slice(i, i + 8))) hit++; }
-        if (hit / (n || 1) >= 0.4 && art + u.querySelectorAll('img').length >= rpics) {
+        if (hit / (n || 1) >= 0.4 && art - missing.length >= rpics) {
           region.forEach((b, i) => { b.raw = i ? '' : put(u); });
           res.found++;
         } else if (miss.some((s) => s.n.length >= 12) || undrawn || moved) add(z, put(u));
@@ -1812,10 +1842,11 @@ async function extract() {
       }
       if (isUi || !hits.length) {
         const there = segs.length > 0 && segs.every((s) => hasText(s.n, full));
-        const draw = art > 0 && lost > 0;
-        if (draw) lost -= art;
-        else if (controls.length && there) { add(cur, controls.map(put).join('\n\n')); continue; }
-        else if (!controls.length && (there || (!photos && size(segs) < 16))) continue;
+        if (there || !isUi && !segs.length && media.length) {
+          for (const x of [...controls, ...missing]) add(cur, put(x));
+          continue;
+        }
+        if (!controls.length && !missing.length && size(segs) < 16) continue;
         add(cur, put(u));
         continue;
       }
@@ -1830,7 +1861,7 @@ async function extract() {
         if (el.localName === 'li') { const ul = document.createElement('ul'); ul.append(el.cloneNode(true)); el = ul; }
         add(cur, put(el));
       }
-      if (art && lost > 0) { lost -= art; for (const x of u.querySelectorAll(DRAWN)) add(cur, put(x)); }
+      for (const x of missing) add(cur, put(x));
     }
     if (res.found) res.md = [...head, ...blocks.flatMap((b) => [b.raw, ...b.after])].filter(Boolean).join('\n\n');
     return res;
@@ -1961,7 +1992,17 @@ async function extract() {
   // searched for the fields that usually hold text.
   const wordsIn = (v, d = 0) => {
     if (typeof v === 'string') return v.trim();
-    if (!v || typeof v !== 'object' || d > 4) return '';
+    if (!v || typeof v !== 'object' || d > 6) return '';
+    // Unfamiliar cards often hold a list of labelled measurements. Only
+    // expose explicit display values, never arbitrary numeric metadata.
+    if (Number.isFinite(v.value)) {
+      const label = [v.label, v.name, v.title].find((x) => typeof x === 'string' && x.trim());
+      const unit = typeof v.unit === 'string' ? v.unit.trim() : '';
+      const value = String(v.value) + (unit ? ' ' + unit : '');
+      v = { ...v, value: label ? label.trim() + ': ' + value : value };
+      if (label === v.title) delete v.title;
+      if (label === v.name) delete v.name;
+    }
     if (Array.isArray(v)) return v.map((x) => wordsIn(x, d + 1)).filter(Boolean).join('\n\n');
     const out = [];
     for (const k of ['title', 'name', 'heading', 'question', 'text', 'markdown', 'content', 'body', 'description', 'summary', 'caption', 'value', 'transcript', 'items', 'parts', 'children', 'rows', 'questions', 'options', 'steps', 'ingredients', 'variants', 'places']) {
