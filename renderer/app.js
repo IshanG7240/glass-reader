@@ -22,7 +22,7 @@ const FONTS = {
 const THEMES = {
   glass: 'Glass', studio: 'Studio', frost: 'Frost', clear: 'Clear',
   daylight: 'Daylight', paper: 'Paper', lamp: 'Lamp', dusk: 'Dusk', night: 'Night', lightsout: 'Lights out',
-  ocean: 'Ocean', forest: 'Forest', plum: 'Plum', sand: 'Sand', mint: 'Mint', rose: 'Rose',
+  ocean: 'Ocean', forest: 'Forest', plum: 'Plum', sand: 'Sand', mint: 'Mint', sky: 'Sky', rose: 'Rose',
 };
 // The room each one is made for, shown when you switch (see the notes in styles.css).
 const THEME_ROOM = {
@@ -35,7 +35,7 @@ const THEME_ABOUT = {
   clear: 'see-through, darkened', frost: 'see-through, light',
   studio: 'a spotlit dark stage; text fades at the edges',
   ocean: 'deep navy, aqua accents', forest: 'deep green, sage accents', plum: 'aubergine, rose accents',
-  sand: 'warm sand, teal accents', mint: 'pale mint, green ink', rose: 'blush page, burgundy accents',
+  sand: 'warm sand, teal accents', mint: 'pale mint, green ink', sky: 'pale sky blue, deep blue ink', rose: 'blush page, burgundy accents',
 };
 const FULL = 1000; // measure value meaning "use the full screen width"
 const MAX_MEASURE = 240; // widest set width; zoomed-out text fits a lot per line
