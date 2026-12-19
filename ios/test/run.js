@@ -16,7 +16,7 @@ if (!process.versions.electron) {
   for (const site of Object.keys(F.pages)) {
     for (const size of ['ipad', 'ipad-portrait', 'iphone']) {
       const name = `${site}-${size}`;
-      if (want.length && !want.some((o) => name.includes(o))) continue;
+      if (want.length && !want.includes(name) && !want.some((o) => !/-(ipad|iphone|portrait)$/.test(o) && name.includes(o))) continue;
       const r = spawnSync(require('electron'), [__filename, name], { encoding: 'utf8', timeout: 90000 });
       const out = (r.stdout || '').split('\n').filter((l) => /^(ok|FAIL| {5})/.test(l));
       if (!out.some((l) => l.startsWith('ok'))) failed++;
@@ -60,6 +60,7 @@ async function run(name, url, [w, h]) {
     .then((r) => { if (r?.__err) throw new Error(`${label}: ${r.__err.slice(0, 300)}`); return r; });
   win.webContents.on('console-message', (e) => {
     const { level, message } = e;
+    if (/^Loading the image 'data:/.test(message)) return; // Claude's page; the reader paints those (counted in imgs)
     if (level === 'error' || /Refused|TrustedHTML|Trusted Type|violat/i.test(message)) errors.push(message.slice(0, 300));
   });
   await win.loadURL(url);
@@ -73,7 +74,12 @@ async function run(name, url, [w, h]) {
   // The window may come out smaller than asked (taller than the screen): tap where the tab really is.
   const [cw, ch] = await win.webContents.executeJavaScript('[innerWidth, innerHeight]');
   for (const type of ['mouseDown', 'mouseUp']) win.webContents.sendInputEvent({ type, x: cw - 18, y: Math.round(ch / 2), button: 'left', clickCount: 1 });
-  await sleep(4500);
+  // Up to 20 s for the document (a busy computer is slow), then a moment to settle.
+  for (const end = Date.now() + 20000; Date.now() < end;) {
+    if (await js('wait', `!!document.querySelector('iframe[aria-label="Glass Reader"]')?.contentWindow.__gr?.st.doc`)) break;
+    await sleep(200);
+  }
+  await sleep(1500);
   const state = await js('state', `(() => {
     const f = document.querySelector('iframe[aria-label="Glass Reader"]');
     const gr = f?.contentWindow.__gr;
@@ -89,7 +95,8 @@ async function run(name, url, [w, h]) {
       quiz: f ? f.contentDocument.querySelectorAll('.gr-ui input[type=radio]').length : 0,
       types: doc && Object.entries(doc.blocks.reduce((m, b) => (m[b.type] = (m[b.type] || 0) + 1, m), {})).map(([k, v]) => k + ':' + v).join(' '),
       math: f?.contentDocument.querySelectorAll('.katex').length,
-      imgs: f ? [...f.contentDocument.querySelectorAll('.doc img')].filter((i) => i.complete && i.naturalWidth).length : 0,
+      ui: f ? f.contentDocument.querySelectorAll('.doc .gr-ui').length : 0,
+      imgs: f ? [...f.contentDocument.querySelectorAll('.doc img, .doc .pic')].filter((i) => i.matches('.pic') || (i.complete && i.naturalWidth)).length : 0,
       longest: doc ? Math.max(...doc.blocks.map((b) => (b.text || '').length)) : 0, // one giant paragraph = formatting lost
       raw: doc ? doc.blocks.filter((b) => b.type !== 'code' && /<\\/?[A-Za-z][\\w-]*[^>]*>/.test(b.text || '')).length : 0, // markup shown as text
       // template code, citation markers or Markdown syntax shown as text
@@ -119,6 +126,25 @@ async function run(name, url, [w, h]) {
   const cards = await js('cards', `(() => { const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument; const u = [...d.querySelectorAll('.gr-ui')].find((x) => /PURCHASE ORDER/.test(x.textContent)); u?.scrollIntoView({ block: 'start' }); return !!u; })()`);
   if (cards) { await sleep(500); await shot('5-cards'); }
 
+  // Refresh: the page has moved on (its control set to 11); the reader shows that, and
+  // stays where you were reading.
+  if (F.live.cases[name.replace(/-(ipad(-portrait)?|iphone)$/, '')]?.refresh) {
+    state.refresh = await js('refresh', `(async () => {
+      const w = document.querySelector('iframe[aria-label="Glass Reader"]').contentWindow, d = w.document, sc = d.querySelector('.scroller');
+      const k = document.getElementById('knob');
+      k.setAttribute('aria-valuenow', '11');
+      k.parentElement.querySelector('strong').textContent = '220';
+      sc.scrollTo(0, 120);
+      await new Promise((r) => setTimeout(r, 300));
+      const at = sc.scrollTop;
+      d.querySelector('#v-refresh').click();
+      for (let i = 0; i < 60 && !/220/.test(d.querySelector('.doc').textContent); i++) await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 400));
+      const t = d.querySelector('.doc').textContent, now = d.querySelector('.scroller').scrollTop;
+      return /220/.test(t) && t.includes('11 (1 to 12)') && !/140/.test(t) && Math.abs(now - at) < 40 ? 'ok' : 'shows ' + (/220/.test(t) ? 'the new' : 'the old') + ' value, moved ' + Math.round(now - at);
+    })()`);
+  }
+
   // Escape closes it; the tab comes back.
   await js('focus', `document.querySelector('iframe[aria-label="Glass Reader"]').contentWindow.focus()`);
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
@@ -140,6 +166,9 @@ app.whenReady().then(async () => {
       const { state, errors } = await run(name, url, dims).catch((e) => ({ state: {}, errors: ['harness: ' + (e.stack || e).toString().slice(0, 400)] }));
       const want = F.expectTypes?.[site] || {};
       const typesOk = Object.entries(want).every(([t, n]) => (state.count?.[t] || 0) >= n);
+      const bad = F.live.problems(site, state.text || '', { imgs: state.imgs, ui: state.ui });
+      if (state.refresh && state.refresh !== 'ok') bad.push(`refresh: ${state.refresh}`);
+      errors.push(...bad);
       const textOk = (F.expectText?.[site] || []).every((x) => (state.text || '').includes(x)) && (!F.expectHead?.[site] || state.head === F.expectHead[site]);
       delete state.count;
       delete state.text;

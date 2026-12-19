@@ -257,7 +257,7 @@ async function extract() {
     const parts = [`# ${heading}`, `*${name} · ${answered} answer${answered === 1 ? '' : 's'}*`];
     turns.forEach((t, i) => {
       const { head: h, rest } = promptParts(t.prompt);
-      const head = h || (t.images?.length ? 'Image' : `${name}’s answer`);
+      const head = h || (t.images?.length ? 'Image' : t.files?.length ? 'Attached files' : `${name}’s answer`);
       if (i) parts.push('---');
       parts.push(`<h2 id="gr-turn-${i + 1}">${esc(head)}</h2>`);
       // Quoted as written, but a pasted document's "# Title" is a bold line there, not a
@@ -268,6 +268,7 @@ async function extract() {
         return '> ' + (fence ? l : l.replace(/^\s*#{1,6}\s+(.*?)\s*#*\s*$/, (_, t) => (t ? `**${t}**` : '')));
       }).join('\n'));
       for (const src of t.images || []) parts.push(`![Your image](${src})`);
+      if (t.files?.length) parts.push(`*Attached: ${t.files.map((f) => String(f).replace(/[*_`[\]<>\n]/g, ' ').trim()).join(' · ')}*`);
       if (t.answers.length) parts.push(t.answers.map(demote).join('\n\n---\n\n'));
       for (const x of t.extras || []) parts.push(x);
     });
@@ -696,6 +697,48 @@ async function extract() {
     const head = Object.keys(ICONS).find((x) => k.startsWith(x + '-'));
     return head ? ICONS[head] : '';
   };
+  // A control or a chart in the source, for answers that aren't on the page to look at: a
+  // control is what it starts as ("Servings: 4"), a chart its numbers, as a table.
+  const CONTROL = /^(slider|stepper|number-input|switch|toggle|segmented-control|segmented|toggle-group|select|dropdown|combobox|date-picker)$/i;
+  const CHART = /^([a-z]+-)?chart$|[a-z]Chart$/i;
+  const CHART_GAP = '*[A chart here is drawn only on the chat’s own page.]*';
+  const valsOf = (n, scope) => {
+    const out = {}, view = initialView(scope);
+    for (const [k, v] of Object.entries(parseAttrs(n.attrs))) { try { out[k] = typeof v === 'string' ? jsEval(v, view) : v; } catch { out[k] = v; } }
+    return out;
+  };
+  const flatVal = (v) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+  const controlMd = (n) => {
+    const v = n.vals || valsOf(n, Object.create(GLOBALS));
+    const label = [v.label, v.title, v['aria-label'], v.name].find((x) => typeof x === 'string' && x && !/[{}()=]/.test(x));
+    let val = [v.value, v.defaultValue, v.checked, v.pressed].find(flatVal);
+    if (typeof val === 'string' && /[{}()[\]=]/.test(val)) val = null;
+    const opt = Array.isArray(v.options) ? v.options.find((o) => o && typeof o === 'object' && o.value === val) : null;
+    if (typeof val === 'boolean') val = val ? 'on' : 'off';
+    return label && val != null && val !== '' ? `${escH(label)}: ${escH(opt?.label ?? val)}` : '';
+  };
+  const chartMd = (n) => {
+    const v = n.vals || valsOf(n, Object.create(GLOBALS));
+    const title = [v.title, v.label, v['aria-label']].find((x) => typeof x === 'string' && x && !/[{}=]/.test(x)) || '';
+    const lists = [v.data, v.series, v.points, v.rows, v.values, ...Object.values(v)].filter((x) => Array.isArray(x) && x.length);
+    const rows = lists.find((x) => x.every((r) => r && typeof r === 'object' && !Array.isArray(r) && Object.values(r).some(flatVal)));
+    const plain = lists.find((x) => x.every(flatVal) && x.some((y) => typeof y === 'number'));
+    const names = lists.find((x) => x !== plain && x.every(flatVal)) || [];
+    let head = [], body = [];
+    const series = rows?.filter((r) => [r.data, r.values].some(Array.isArray));
+    if (series?.length) { // [{ name, data: […] }] along the same labels
+      const at = (r) => (Array.isArray(r.data) ? r.data : r.values).map((x) => (flatVal(x) ? x : x?.y ?? x?.value ?? ''));
+      head = ['', ...series.map((r) => r.name ?? r.label ?? '')];
+      body = at(series[0]).map((_, i) => [names[i] ?? i + 1, ...series.map((r) => at(r)[i] ?? '')]);
+    } else if (rows) {
+      head = [...new Set(rows.flatMap((r) => Object.keys(r).filter((k) => flatVal(r[k]) && !/^(fill|colou?r|stroke|id|key)$/i.test(k))))].slice(0, 8);
+      body = rows.map((r) => head.map((k) => r[k] ?? ''));
+    } else if (plain) { head = ['', 'Value']; body = plain.map((x, i) => [names[i] ?? i + 1, x]); }
+    const cap = title ? `**${escH(title)}**\n\n` : '';
+    if (!body.length) return `${cap}${CHART_GAP}`;
+    const tr = (r, t) => `<tr>${r.map((x) => `<${t}>${escH(x)}</${t}>`).join('')}</tr>`;
+    return `${cap}<table><thead>${tr(head, 'th')}</thead><tbody>${body.slice(0, 200).map((r) => tr(r, 'td')).join('')}</tbody></table>`;
+  };
   // Inline content (inside text, badges, rows' cells): its text on one line.
   const uiInline = (n) => {
     if (n.t === 'text') return n.v.replace(/\s*\n\s*/g, ' ');
@@ -712,6 +755,7 @@ async function extract() {
     if (lo === 'link' || lo === 'a') { const h = a.href; return /^https?:/.test(h || '') ? `<a href="${escH(h)}">${kids().trim() || escH(host(h))}</a>` : kids(); }
     if (lo === 'entity') return escH(a.value || a.name || a.label || '') || kids();
     if (KEEP.has(lo) && !/^(table|thead|tbody|tr|th|td|details|summary|a)$/.test(lo)) return VOID.has(lo) ? `<${lo}>` : `<${lo}>${kids()}</${lo}>`;
+    if (CONTROL.test(lo)) return controlMd(n);
     if (DROP.test(lo) || lo === 'divider') return '';
     return kids() || escH(typeof a.value === 'string' ? a.value : typeof a.label === 'string' ? a.label : '');
   };
@@ -809,6 +853,8 @@ async function extract() {
     if (lo === 'img' && /^https?:/.test(a.src || '')) return para(`![${(a.alt || '').replace(/[[\]]/g, '')}](${a.src})`);
     if (PICTURE.test(n.name)) return pictures(`${n.attrs} ${n.kids.map((k) => (k.t === 'text' ? k.v : '')).join('')}`, ctx, n.raw);
     if (lo === 'writingblock') { const t = writingMd(n.kids.map(rawText).join('')); return t ? div('writing', t) : ''; }
+    if (CHART.test(n.name)) return para(chartMd(n));
+    if (CONTROL.test(lo)) return para(controlMd(n));
     if (DROP.test(lo) && lo !== 'icon' && !(lo === 'button' && /^https?:/.test(a.href || ''))) return '';
     return para(uiInline(n));
   };
@@ -1013,6 +1059,8 @@ async function extract() {
       // whole), unless it holds so much prose that it reads better as plain paragraphs.
       if (ISLAND.test(lo) && !ctx.flat && plain(n).replace(/\u0001\d+\u0002/g, ' x ').trim().length < 2400) return '\n\n' + uiHtml(n, true, ctx) + '\n\n';
       if (lo === 'writingblock') { const t = writingMd(n.kids.map((k) => (k.t === 'text' ? k.v : render(k, depth + 1))).join('')); return t ? `\n\n<div class="gr-writing">\n\n${t}\n\n</div>\n\n` : ''; }
+      if (CHART.test(N)) return `\n\n${chartMd(n)}\n\n`;
+      if (CONTROL.test(lo)) { const c = controlMd(n); return c ? `\n\n${c}\n\n` : ''; }
       if (DROP.test(lo)) return '';
       if (lo === 'title' || lo === 'heading') return `\n\n**${kids().trim()}**\n\n`;
       if (lo === 'badge' || lo === 'tag' || lo === 'chip') { const k = kids().trim(); return k && !k.includes('\u0003') ? ` \`${k}\` ` : ''; }
@@ -1109,6 +1157,7 @@ async function extract() {
       else if (n.t === 'svg') out.push({ t: 'text', v: n.fill(scope) }); // a drawing, with the data it's drawn from
       else if (n.t === 'tag') {
         if (n.close || !/=\s*\{/.test(n.attrs)) { out.push(n); continue; }
+        if (CHART.test(n.name) || CONTROL.test(n.name)) { out.push({ ...n, vals: valsOf(n, scope) }); continue; }
         // Attribute values the loop knows (label={opt}) become plain strings.
         let a = '', i = 0;
         const src = n.attrs;
@@ -1161,6 +1210,23 @@ async function extract() {
         }
         if (!unknown) { if (chosen) out.push(...runTemplate(chosen.kids, scope, strict)); continue; }
         if (strict) throw NOPE;
+        // Tabs (tab === 'costs'): you can't switch them here, so every view is shown, one
+        // after another under its name.
+        const tab = n.branches.map((b) => /^\s*([\w$]+)\s*===?\s*(["'])([^"']+)\2\s*$/.exec(b.cond || ''));
+        const start = (k) => scope[INIT]?.[k];
+        if (tab[0] && tab.every((t, i) => (t ? t[1] === tab[0][1] : n.branches[i].cond == null)) && typeof start(tab[0][1]) === 'string' && start(tab[0][1])) {
+          n.branches.forEach((b, i) => {
+            const name = tab[i]?.[3] || '';
+            if (name.length > 2) out.push({ t: 'text', v: `\n\n**${name[0].toUpperCase()}${name.slice(1).replace(/[-_]/g, ' ')}**\n\n` });
+            out.push(...runTemplate(b.kids, scope, false));
+          });
+          continue;
+        }
+        // Otherwise what it starts as (useState(false) → the {:else}).
+        const view = initialView(scope);
+        let first = null;
+        try { first = n.branches.find((b) => b.cond == null || jsEval(b.cond, view)) || null; } catch { /* not known either */ }
+        if (first) { out.push(...runTemplate(first.kids, scope, false)); continue; }
         // Shown only after a click: if it is a plain "show more" (no else), show it when
         // it doesn't depend on what was clicked; otherwise leave it out.
         if (n.branches.length === 1) { try { out.push(...runTemplate(n.branches[0].kids, scope, true)); } catch { /* depends on clicks */ } }
@@ -1227,6 +1293,630 @@ async function extract() {
     return find(at(0), 0);
   };
 
+  // ---------- the page as it is now ----------
+  // The sites' APIs give every turn in order, but only as source: a widget's current
+  // state, a chart its own code drew, or a kind of content newer than this code is on the
+  // page alone. So what is on screen is read too, and the two are compared (reconcile,
+  // below): nothing visible goes missing without a word.
+
+  const GPT_ID = ['data-message-id', 'data-chatgpt-selection-message-id', 'data-dil-source-message-id'];
+  const GPT_ID_SEL = GPT_ID.map((a) => `[${a}]`).join(', ');
+  // ChatGPT: data-message-author-role, or since its late-2026 redesign the prompt's
+  // bubble and the answer's text (data-user-message-bubble / data-markdown-text-style).
+  const GPT_DOM = {
+    msg: '[data-message-author-role], [data-user-message-bubble], [data-markdown-text-style="assistant-message"]',
+    role: (n) => n.getAttribute('data-message-author-role') || (n.matches('[data-user-message-bubble]') ? 'user' : 'assistant'),
+    body: (n) => n,
+    // A widget can sit beside the answer's text, in the same message: read the message.
+    wide: (n) => {
+      if (n.matches('[data-message-author-role], [data-user-message-bubble]')) return n;
+      const m = n.closest(GPT_ID_SEL);
+      return m && !m.querySelector('[data-user-message-bubble], [data-message-author-role="user"]') ? m : n;
+    },
+    name: 'ChatGPT',
+  };
+  const CHATS = {
+    'chatgpt.com': GPT_DOM,
+    'chat.openai.com': GPT_DOM,
+    'claude.ai': { msg: '[data-testid="user-message"], [data-is-streaming], .font-claude-response, .font-claude-message', role: (n) => (n.matches('[data-testid="user-message"]') ? 'user' : 'assistant'), body: (n) => n, name: 'Claude' },
+    'gemini.google.com': { msg: 'user-query, model-response', role: (n) => (n.localName === 'user-query' ? 'user' : 'assistant'), body: (n) => n.querySelector('.query-text, message-content') || n, name: 'Gemini' },
+  };
+  // Any other site that says who wrote each message (many chat apps do, in one of these
+  // attributes) is read as a chat as well, given both sides of a conversation.
+  const siteName = () => (document.querySelector('meta[property="og:site_name"]')?.content?.trim() || location.hostname.replace(/^www\./, '').split('.')[0].replace(/^./, (c) => c.toUpperCase())).slice(0, 40);
+  const anyChat = () => {
+    const USER = /^(user|human|you|me)$/i, BOT = /^(assistant|ai|bot|model|agent)$/i;
+    for (const at of ['data-message-author-role', 'data-message-role', 'data-author-role', 'data-message-author', 'data-role', 'data-author', 'data-sender']) {
+      const all = [...document.querySelectorAll(`[${at}]`)].filter((n) => n.textContent.trim());
+      const count = (re) => all.filter((n) => re.test(n.getAttribute(at))).length;
+      if (!count(USER) || !count(BOT)) continue;
+      return { msg: `[${at}]`, role: (n) => (USER.test(n.getAttribute(at)) ? 'user' : BOT.test(n.getAttribute(at)) ? 'assistant' : ''), body: (n) => n, name: siteName() };
+    }
+    // Or in their names: <user-message>, class="chat-user-message", data-testid="bot-reply".
+    const said = (n) => `${n.localName} ${n.getAttribute('class') || ''} ${n.getAttribute('data-testid') || ''}`;
+    const U = /(^|[\s_-])(user|human)[-_]?(message|msg|turn|bubble|query|prompt)(?![a-z])/i, B = /(^|[\s_-])(assistant|ai|bot|model)[-_]?(message|msg|turn|bubble|response|reply|answer)(?![a-z])/i;
+    const named = [...document.querySelectorAll('[class*="user" i], [class*="human" i], [class*="assistant" i], [class*="ai" i], [class*="bot" i], [class*="model" i], [data-testid*="user" i], [data-testid*="human" i], [data-testid*="assistant" i], [data-testid*="ai" i], [data-testid*="bot" i], [data-testid*="model" i], user-message, user-query, assistant-message, bot-message, model-response')]
+      .filter((n) => U.test(said(n)) !== B.test(said(n)) && n.textContent.trim());
+    if (named.some((n) => U.test(said(n))) && named.some((n) => B.test(said(n)))) return { find: () => named, role: (n) => (U.test(said(n)) ? 'user' : 'assistant'), body: (n) => n, name: siteName() };
+    return null;
+  };
+  const chat = CHATS[location.hostname] || anyChat();
+  // Messages on the page, outermost, in order.
+  const chatNodes = () => {
+    if (!chat) return [];
+    const all = [...new Set((chat.find ? chat.find() : [...document.querySelectorAll(chat.msg)]).map((n) => (chat.wide ? chat.wide(n) : n)))];
+    return all.filter((n) => !all.some((o) => o !== n && o.contains(n)));
+  };
+
+  // The ids of an API's messages that a message on the page carries: on it, in it, or on a
+  // wrapper that holds no other message. Whatever the site calls the attribute (they
+  // rename them), the ids are the same ones.
+  const idsOn = (n, known, others) => {
+    const out = [];
+    const look = (el) => { for (const a of el.attributes) if (/^(id|data-.*|key)$/.test(a.name) && !/parent|prev|reply/.test(a.name) && a.value.length < 4000) for (const x of a.value.split(/[\s,;|"'[\]]+/)) if (x && known.has(x)) out.push(x); };
+    for (let p = n.parentElement, k = 0; p && k < 6 && !others.some((o) => o !== n && p.contains(o)); p = p.parentElement, k++) look(p);
+    look(n);
+    n.querySelectorAll('*').forEach(look);
+    return out;
+  };
+
+  // A colour as computed: its numbers, and whether it is a colour rather than a grey.
+  const rgb = (c) => {
+    const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)$/.exec(c || '');
+    if (!m) return null;
+    const [r, g, b] = [+m[1], +m[2], +m[3]], a = m[4] == null ? 1 : +m[4];
+    return { r, g, b, a, vivid: a > 0.04 && Math.max(r, g, b) - Math.min(r, g, b) > 45 };
+  };
+  const css = (c, a = c.a) => `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${+a.toFixed(2)})`;
+  const pageBg = () => { for (const el of [document.body, document.documentElement]) { const c = el && rgb(getComputedStyle(el).backgroundColor); if (c && c.a > 0.5) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
+  const darkPage = () => { const c = pageBg(); return (c.r * 3 + c.g * 6 + c.b) / 10 < 128; };
+
+  // A drawing on the page → the same drawing on its own: the page's styles written into
+  // it. The reader takes drawings as made for a light page (and flips them in its dark
+  // themes), so a dark page's greys are flipped here; colours stay.
+  const svgShot = (svg) => {
+    const from = [svg, ...svg.querySelectorAll('*')];
+    if (from.length > 6000) return null;
+    const out = svg.cloneNode(true), to = [out, ...out.querySelectorAll('*')];
+    const flip = darkPage(), gone = [];
+    const ids = new Set(from.map((e) => e.id).filter(Boolean));
+    const tone = (v) => {
+      const u = /^url\(["']?#([^"')]+)["']?\)/.exec(v);
+      if (u) return ids.has(u[1]) ? `url(#${u[1]})` : null;
+      const c = rgb(v);
+      if (!c) return v === 'none' ? v : null;
+      return css(flip && !c.vivid ? { r: 255 - c.r, g: 255 - c.g, b: 255 - c.b, a: c.a } : c);
+    };
+    from.forEach((e, i) => {
+      const t = to[i], tag = e.localName.toLowerCase();
+      if (tag === 'script' || tag === 'style') { gone.push(t); return; }
+      const cs = getComputedStyle(e);
+      if (!e.closest('defs, clipPath, mask, marker, pattern, symbol, foreignObject') && !/^(defs|stop|title|desc|lineargradient|radialgradient|filter)$/.test(tag) && (cs.display === 'none' || cs.visibility === 'hidden')) { gone.push(t); return; }
+      for (const at of [...t.attributes]) if (/^(class|style|on.*|data-.*|aria-.*|tabindex|role)$/i.test(at.name)) t.removeAttribute(at.name);
+      if (tag === 'stop') { const c = tone(cs.stopColor); if (c) t.setAttribute('stop-color', c); t.setAttribute('stop-opacity', cs.stopOpacity); return; }
+      if (/^(path|rect|circle|ellipse|line|polyline|polygon|text|tspan|g|use|svg)$/.test(tag)) {
+        for (const k of ['fill', 'stroke']) { const c = tone(cs[k]); if (c) t.setAttribute(k, c); }
+        for (const [k, p, d] of [['stroke-width', 'strokeWidth', '1px'], ['stroke-dasharray', 'strokeDasharray', 'none'], ['opacity', 'opacity', '1'], ['fill-opacity', 'fillOpacity', '1'], ['stroke-opacity', 'strokeOpacity', '1'], ['stroke-linecap', 'strokeLinecap', 'butt'], ['stroke-linejoin', 'strokeLinejoin', 'miter']]) if (cs[p] && cs[p] !== d) t.setAttribute(k, cs[p]);
+        if (tag !== 'svg' && cs.transform && cs.transform !== 'none' && !e.hasAttribute('transform')) t.setAttribute('transform', cs.transform);
+      }
+      if (/^(text|tspan)$/.test(tag)) {
+        for (const [k, p] of [['font-size', 'fontSize'], ['font-weight', 'fontWeight'], ['text-anchor', 'textAnchor'], ['dominant-baseline', 'dominantBaseline']]) if (cs[p]) t.setAttribute(k, cs[p]);
+      }
+      // HTML labels inside a drawing (Mermaid's): the reader leaves foreignObject out.
+      if (tag === 'foreignobject') {
+        const x = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        const n = (k) => parseFloat(e.getAttribute(k)) || 0;
+        const c = tone(getComputedStyle(e.firstElementChild || e).color);
+        for (const [k, v] of [['x', n('x') + n('width') / 2], ['y', n('y') + n('height') / 2], ['text-anchor', 'middle'], ['dominant-baseline', 'central'], ['font-size', cs.fontSize], ['fill', c || '#333']]) x.setAttribute(k, v);
+        x.textContent = e.textContent.replace(/\s+/g, ' ').trim();
+        t.replaceWith(x);
+      }
+    });
+    gone.forEach((t) => t.remove());
+    const [w, h] = sizeOf(svg);
+    if (!out.hasAttribute('viewBox')) out.setAttribute('viewBox', `0 0 ${Math.round(w) || 300} ${Math.round(h) || 150}`);
+    out.setAttribute('width', Math.round(w) || 300);
+    out.setAttribute('height', Math.round(h) || 150);
+    out.setAttribute('font-family', 'system-ui, -apple-system, Segoe UI, sans-serif');
+    return out;
+  };
+  const sizeOf = (el) => { const r = el.getBoundingClientRect(); return [r.width || parseFloat(el.getAttribute('width')) || el.viewBox?.baseVal?.width || 0, r.height || parseFloat(el.getAttribute('height')) || el.viewBox?.baseVal?.height || 0]; };
+  // A canvas as a picture, on the page's own background; null when the browser won't
+  // give its pixels (it holds another site's picture) or there is nothing on it.
+  const canvasShot = (c) => {
+    try {
+      if (!c.width || !c.height) return null;
+      const k = Math.min(1, 1600 / c.width), t = document.createElement('canvas');
+      t.width = Math.max(1, Math.round(c.width * k));
+      t.height = Math.max(1, Math.round(c.height * k));
+      const g = t.getContext('2d');
+      g.drawImage(c, 0, 0, t.width, t.height);
+      const d = g.getImageData(0, 0, t.width, t.height).data;
+      let same = true;
+      for (let i = 4; i < d.length && same; i += 4) same = d[i] === d[0] && d[i + 1] === d[1] && d[i + 2] === d[2] && d[i + 3] === d[3];
+      if (same) return null;
+      g.globalCompositeOperation = 'destination-over';
+      g.fillStyle = css(pageBg());
+      g.fillRect(0, 0, t.width, t.height);
+      const img = document.createElement('img');
+      img.setAttribute('src', t.toDataURL('image/png'));
+      img.setAttribute('alt', c.getAttribute('aria-label') || '');
+      return img;
+    } catch { return null; }
+  };
+
+  // What a control is set to, as words: "Servings: 7". '' for one that says nothing.
+  const controlText = (el) => {
+    const byId = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((i) => i && document.getElementById(i)?.textContent).filter(Boolean).join(' ');
+    const label = (el.getAttribute('aria-label') || byId || el.labels?.[0]?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const tag = el.localName, role = el.getAttribute('role');
+    let v = '';
+    if (tag === 'select') v = [...el.selectedOptions].map((o) => o.textContent.trim()).join(', ');
+    else if (role === 'tablist') v = el.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() || '';
+    else if (role === 'slider' || role === 'spinbutton') v = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow') || '';
+    else if (role === 'switch') v = el.checked || el.getAttribute('aria-checked') === 'true' ? 'on' : 'off';
+    else if (tag === 'textarea' || /^(range|number|date|time|month|week|text|search)$/.test(el.type || '')) v = el.value;
+    if (!v) return '';
+    if (role === 'slider' || el.type === 'range') {
+      const lo = el.getAttribute('aria-valuemin') || el.min, hi = el.getAttribute('aria-valuemax') || el.max;
+      if (lo && hi) v += ` (${lo} to ${hi})`;
+    }
+    return role === 'tablist' ? `Showing: ${v}` : label ? `${label}: ${v}` : el.type === 'range' || role === 'slider' ? `Set to ${v}` : v;
+  };
+  function gapNote(what) {
+    const p = document.createElement('p'), em = document.createElement('em');
+    em.textContent = `[${what}.]`;
+    p.setAttribute('data-gap', '1');
+    p.append(em);
+    return p;
+  }
+
+  // A copy of part of the page as it looks now: what is hidden left out, open shadow
+  // roots opened, canvases and styled drawings as pictures, controls as what they're set
+  // to. With ui, rows, grids and framed boxes become the reader's own (data-ui), from how
+  // the page laid them out, not from what the site calls them, so a component nobody has
+  // seen before comes through as well.
+  const LAID = /^(div|section|article|header|footer|aside|main|figure|fieldset|form|button)$/;
+  const PROSE = '.markdown, .prose, .standard-markdown, message-content, [data-markdown-text-style]';
+  const liveCopy = (el, ui = false, skip = '') => {
+    const base = parseFloat(getComputedStyle(el).fontSize) || 16;
+    // The wrappers around the whole of it are not a card.
+    const bare = new Set([el]);
+    for (let x = el; x.children.length === 1;) { x = x.children[0]; bare.add(x); }
+    const kidsOf = (n) => (n.localName === 'slot' && n.assignedNodes().length ? n.assignedNodes() : (n.shadowRoot || n).childNodes);
+    const copy = (n) => {
+      if (n.nodeType === 3) return document.createTextNode(n.nodeValue);
+      if (n.nodeType !== 1) return null;
+      const t = n.localName;
+      if (/^(script|style|noscript|template|link|meta)$/.test(t) || (skip && n !== el && n.matches(skip))) return null;
+      const cs = getComputedStyle(n);
+      const math = n.matches('.katex, .katex-display, math, mjx-container, .mwe-math-element, [data-math]');
+      if (!math && (cs.display === 'none' || cs.visibility === 'hidden')) return null;
+      if (!math && cs.position === 'absolute' && cs.width === '1px' && cs.height === '1px') return null; // for screen readers only
+      if (math || t === 'pre') return n.cloneNode(true);
+      if (t === 'svg') {
+        const [w, h] = sizeOf(n);
+        const s = w >= 48 && h >= 32 && !n.closest('button') ? svgShot(n) : null;
+        return s?.querySelector('path, rect, circle, ellipse, line, polyline, polygon, text, image, use') ? s : null;
+      }
+      if (t === 'canvas') {
+        const [w, h] = sizeOf(n);
+        if (w < 48 || h < 32) return null;
+        return canvasShot(n) || (ui ? gapNote('A drawing here couldn’t be copied; it’s on the page itself') : null);
+      }
+      if (t === 'iframe') {
+        const [w, h] = sizeOf(n);
+        if (w < 200 || h < 80) return null;
+        let inner = null;
+        try { inner = n.contentDocument?.body; } catch { /* another site's */ }
+        if (inner?.textContent.trim()) { const d = document.createElement('div'); d.append(...[...inner.childNodes].map(copy).filter(Boolean)); return d; }
+        return ui ? gapNote(`An interactive part${n.title ? ` (“${n.title.slice(0, 60)}”)` : ''} can only be seen on the page itself`) : null;
+      }
+      if (t === 'img') {
+        const [w, h] = sizeOf(n);
+        if (ui && Math.max(w, n.naturalWidth || 0) < 32 && Math.max(h, n.naturalHeight || 0) < 32) return null;
+        const i = n.cloneNode(false);
+        if (n.currentSrc) i.setAttribute('src', n.currentSrc);
+        return i;
+      }
+      if (ui) {
+        const role = n.getAttribute('role') || '';
+        if ((t === 'input' && /^(radio|checkbox)$/.test(n.type)) || /^(radio|checkbox)$/.test(role)) {
+          const s = document.createElement('span');
+          s.append(`${n.checked || n.getAttribute('aria-checked') === 'true' ? '☑' : '☐'} ${t === 'input' ? '' : n.textContent.trim()} `);
+          return s;
+        }
+        if (/^(input|select|textarea)$/.test(t) || /^(slider|spinbutton|switch|tablist)$/.test(role)) {
+          const v = controlText(n);
+          if (!v) return null;
+          const s = document.createElement('span');
+          s.setAttribute('data-ctl', '1');
+          s.textContent = ` ${v} `;
+          return s;
+        }
+        // An action (Copy, Retry) goes; a long one is a card you can click.
+        if (t === 'button' && (chat?.name === 'Claude' || norm(n.textContent).length < 60)) return null;
+      }
+      const block = LAID.test(t) || ((/^(span|label)$/.test(t) || t.includes('-')) && /^(block|flex|grid)$/.test(cs.display) && !n.parentElement?.closest('p, h1, h2, h3, h4, h5, h6, a, summary'));
+      const box = ui && block && !bare.has(n);
+      const c = box ? document.createElement('div') : n.cloneNode(false);
+      if (box) for (const a of n.attributes) if (/^(class|id|data-(?!ui$|border$|justify$|align$|grow$)[\w-]+)$/.test(a.name)) c.setAttribute(a.name, a.value);
+      if (box && parseFloat(cs.flexGrow) > 0) c.setAttribute('data-grow', '1'); // takes a share of its row (below)
+      for (const k of kidsOf(n)) { const x = copy(k); if (x) c.append(x); }
+      return box ? laidOut(n, c, cs) : c;
+    };
+    // Drawn as a box, a row or a grid? Never around code, a page's worth of prose, or a lone table.
+    const laidOut = (n, c, cs) => {
+      const words = norm(c.textContent).length;
+      const bg = rgb(cs.backgroundColor), solid = bg && bg.a > 0.04;
+      const [w, h] = sizeOf(n);
+      const radius = Math.round(Math.min(parseFloat(cs.borderTopLeftRadius) || 0, 24));
+      if (!words && !c.querySelector('svg, img, [data-ui], [data-gap]')) { // a bar in a chart of plain boxes
+        if (!solid || !bg.vivid || !w || !h || h > 40) return c;
+        const pw = n.parentElement?.getBoundingClientRect().width || w;
+        c.setAttribute('data-ui', 'box');
+        c.setAttribute('style', `--bg:${css(bg)};--w:${Math.min(100, Math.round(w / pw * 100))}%;--h:${Math.round(h)}px;--r:${radius}px`);
+        return c;
+      }
+      if (words > 2400 || c.querySelector('pre') || n.querySelector(PROSE)) return c;
+      const tb = c.querySelector('table');
+      if (tb && words - norm(tb.textContent).length < 20) return c;
+      const kids = [...c.children].filter((x) => x.textContent.trim() || x.matches('svg, img, [data-ui]') || x.querySelector('svg, img, [data-ui]'));
+      const loose = [...c.childNodes].some((x) => x.nodeType === 3 && x.nodeValue.trim());
+      const cols = cs.display === 'grid' ? cs.gridTemplateColumns.split(/\s+/).filter((x) => parseFloat(x) > 0).length : 0;
+      // Labels placed by hand along a line (a slider's marks, an axis) are a row too.
+      const placed = kids.length > 1 && !loose && words < 80 && [...n.children].filter((x) => x.textContent.trim()).every((x) => getComputedStyle(x).position === 'absolute');
+      const row = placed || /flex/.test(cs.display) && !/^column/.test(cs.flexDirection) && kids.length > 1 && !loose;
+      const border = ['Top', 'Right', 'Bottom', 'Left'].filter((s) => parseFloat(cs[`border${s}Width`]) > 0 && cs[`border${s}Style`] !== 'none' && (rgb(cs[`border${s}Color`])?.a ?? 1) > 0.03).length >= 3;
+      const framed = (border || (solid && (radius >= 4 || bg.vivid))) && w > 60;
+      if (row) {
+        for (const k of kids) {
+          const cell = document.createElement('div');
+          cell.setAttribute('data-ui', 'cell');
+          if (norm(k.textContent).length > 24 || k.hasAttribute('data-grow')) cell.setAttribute('data-grow', '1');
+          k.replaceWith(cell);
+          cell.append(k);
+        }
+        c.setAttribute('data-ui', 'row');
+        if (placed || /between/.test(cs.justifyContent) || [...n.children].some((x) => !x.textContent.trim() && !x.firstElementChild && parseFloat(getComputedStyle(x).flexGrow) > 0)) c.setAttribute('data-justify', 'between');
+        if (/center/.test(cs.alignItems)) c.setAttribute('data-align', 'center');
+      } else if (cols > 1 && kids.length > 1) {
+        c.setAttribute('data-ui', 'grid');
+        c.setAttribute('style', `--cols:${Math.min(cols, 6)}`);
+      }
+      // A short line set small or large: a caption, a figure.
+      if (!framed && words && words < 120 && !c.hasAttribute('data-ui') && !c.querySelector('[data-ui], p, li, h1, h2, h3, h4, h5, h6, table, div')) {
+        const k = parseFloat(cs.fontSize) / base;
+        if (k <= 0.9 || k >= 1.15) { c.setAttribute('data-ui', 'text'); c.setAttribute('data-size', k <= 0.9 ? 'sm' : k < 1.4 ? 'lg' : 'xl'); if (k <= 0.9) c.setAttribute('data-tone', 'secondary'); }
+      }
+      if (!framed) return c;
+      let f = c;
+      if (c.hasAttribute('data-ui')) { f = document.createElement('div'); if (c.hasAttribute('data-grow')) f.setAttribute('data-grow', '1'); f.append(c); }
+      f.setAttribute('data-ui', 'box');
+      if (border) f.setAttribute('data-border', '1');
+      f.setAttribute('style', [`--pad:${h < 40 ? '0.2em' : '0.9em'}`, `--r:${radius}px`, ...(solid && bg.vivid ? [`--bg:${css(bg, Math.min(bg.a, 0.16))}`] : [])].join(';'));
+      return f;
+    };
+    const out = copy(el) || document.createElement('div');
+    if (ui) out.querySelectorAll('[data-ui="text"]').forEach((x) => { if (!x.parentElement.closest('[data-ui]')) for (const a of ['data-ui', 'data-size', 'data-tone']) x.removeAttribute(a); });
+    if (ui) [out, ...out.querySelectorAll('[data-ui]')].forEach((x) => { if (x.hasAttribute('data-ui') && !x.parentElement?.closest('[data-ui]')) x.classList.add('gr-ui'); });
+    return out;
+  };
+  // Citation chips and footnote markers: a small link to the source, or nothing.
+  const tidyCites = (b) => {
+    b.querySelectorAll('source-footnote, source-inline-chip, sources-carousel-inline, sources-carousel, [data-testid*="citation"], .citation-pill')
+      .forEach((el) => {
+        if (!b.contains(el)) return;
+        const a = el.querySelector('a[href^="http"]') || el.closest('a[href^="http"]');
+        if (!a || el.matches('sources-carousel-inline, sources-carousel')) { el.remove(); return; }
+        const sup = document.createElement('sup'), link = document.createElement('a');
+        link.href = a.href;
+        link.textContent = (a.textContent || '').trim().replace(/\s*\+\d+$/, '').slice(0, 40) || host(a.href);
+        sup.append(link);
+        el.replaceWith(sup);
+      });
+    return b;
+  };
+  // Only what the reader uses: the page's own classes and attributes go.
+  const slim = (root) => {
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      if (el.closest('svg')) continue;
+      for (const at of [...el.attributes]) {
+        if (/^(href|src|alt|colspan|rowspan|start|data-(ui|border|justify|align|grow|size|tone|math|display|gap))$/.test(at.name)) continue;
+        if (at.name === 'style' && el.hasAttribute('data-ui')) continue;
+        const keep = at.name === 'class' ? at.value.split(/\s+/).filter((x) => /^(gr-ui|language-.+)$/.test(x)).join(' ') : '';
+        if (keep) el.setAttribute('class', keep); else el.removeAttribute(at.name);
+      }
+    }
+    return root;
+  };
+  // Headings inside an answer rank below the prompts.
+  const lowerHeads = (b) => { b.querySelectorAll('h1, h2, h3').forEach((h) => { const x = document.createElement(h.localName === 'h3' ? 'h4' : 'h3'); x.append(...h.childNodes); h.replaceWith(x); }); return b; };
+  // One line, so that it stays one block of HTML inside Markdown.
+  const flatHtml = (el) => `<div>${el.outerHTML.replace(/<pre[\s\S]*?<\/pre>/g, (m) => m.replace(/\r?\n/g, '&#10;')).replace(/\s*\n\s*/g, ' ')}</div>`;
+
+  // Text as compared: letters and digits only.
+  function norm(s) { return String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
+  const mdPlain = (md) => (/^\s*(`{3,}|~{3,})/.test(md) ? md : md
+    .replace(/<style[\s\S]*?<\/style>/g, ' ').replace(/<sup>[\s\S]*?<\/sup>/g, ' ').replace(/<[A-Za-z/!][^>]*>/g, ' ').replace(/\]\([^)\s]*\)/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&(amp|lt|gt|quot|nbsp);/g, ' '));
+  const wordsOf = (s) => new Set(String(s).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  const countNums = (s) => { const m = new Map(); for (const n of String(s).normalize('NFKC').match(/\d+/g) || []) m.set(n, (m.get(n) || 0) + 1); return m; };
+  // Is this passage there? Most of it is enough: a source's chip or a formula in the
+  // middle makes the two differ a little.
+  const hasText = (seg, hay) => {
+    if (!seg || hay.includes(seg)) return true;
+    if (seg.length < 24) return false;
+    let n = 0, hit = 0;
+    for (let i = 0; i + 8 <= seg.length; i += 4) { n++; if (hay.includes(seg.slice(i, i + 8))) hit++; }
+    return hit / n >= 0.7;
+  };
+  // Markdown → its top-level blocks (a fence, or a <div> with all that's in it, is one).
+  const mdBlocks = (md) => {
+    const out = [];
+    let cur = [], fence = '', depth = 0;
+    const end = () => { if (cur.join('').trim()) out.push(cur.join('\n')); cur = []; };
+    for (const l of md.split('\n')) {
+      const f = /^\s*(`{3,}|~{3,})/.exec(l)?.[1];
+      if (f && !fence) fence = f;
+      else if (f && f[0] === fence[0] && f.length >= fence.length && !l.trim().slice(f.length)) fence = '';
+      else if (!fence) depth = Math.max(0, depth + (l.match(/<div\b/g) || []).length - (l.match(/<\/div>/g) || []).length);
+      if (!l.trim() && !fence && !depth) end(); else cur.push(l);
+    }
+    end();
+    return out;
+  };
+  const DRAWN = 'svg, [data-gap], img[src^="data:image/png"]'; // drawings (a canvas is a PNG by now)
+  const drawnIn = (u) => (u.matches(DRAWN) ? 1 : u.querySelectorAll(DRAWN).length);
+  const LEAF = /^(p|li|h[1-6]|td|th|pre|dt|dd|summary|figcaption|caption|blockquote|div|section|article|text)$/;
+  // The text of a copy, passage by passage: [element, its own text].
+  const leaves = (u) => {
+    const got = new Map();
+    const w = document.createTreeWalker(u, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      if (!n.nodeValue.trim() || n.parentElement.closest('sup, [data-math], [data-ctl], [data-gap], title, desc')) continue;
+      let p = n.parentElement;
+      while (p !== u && !LEAF.test(p.localName)) p = p.parentElement;
+      got.set(p, (got.get(p) || '') + n.nodeValue);
+    }
+    return [...got];
+  };
+  // A message's parts, top level: wrappers opened, each card, paragraph, list… whole.
+  const partsOf = (b) => {
+    if (b.hasAttribute('data-ui')) return [b];
+    const out = [];
+    const walk = (el) => {
+      let run = null;
+      for (const n of [...el.childNodes]) {
+        const inline = n.nodeType === 3 || (/^(a|b|i|em|strong|span|code|sup|sub|br|mark|s|del|u|small|kbd)$/.test(n.localName || '') && !n.querySelector('p, div, svg, img, table, pre, ul, ol'));
+        if (inline) {
+          if (run || n.textContent.trim()) { if (!run) out.push(run = document.createElement('p')); run.append(n.cloneNode(true)); }
+          continue;
+        }
+        if (n.nodeType !== 1) continue;
+        run = null;
+        if (n.matches('[data-ui], [data-gap], p, ul, ol, h1, h2, h3, h4, h5, h6, pre, table, svg, img, blockquote, hr, dl, details, figure')) out.push(n);
+        else walk(n);
+      }
+    };
+    walk(b);
+    return out.filter((x) => x.textContent.trim() || x.matches('svg, img') || x.querySelector('svg, img, [data-ui]'));
+  };
+  const answerCopy = (n) => lowerHeads(clean(tidyCites(liveCopy(chat.body(n), true))));
+
+  // One answer, from the API (Markdown) and from the page: the Markdown, with what only
+  // the page has put in its place. A card that shows something else now than its source
+  // says (a slider moved, another tab) is taken from the page. known: text on the page
+  // that isn't part of the answer (the model's thinking); extra: the answer's artifacts,
+  // which follow it.
+  const reconcile = (md, nodes, { known = '', extra = [] } = {}) => {
+    const parts = nodes.flatMap((n) => partsOf(answerCopy(n)));
+    const res = { md, found: 0, gaps: 0 };
+    if (!parts.length) return res;
+    const put = (el) => { const x = slim(el.cloneNode(true)); res.gaps += x.matches('[data-gap]') ? 1 : x.querySelectorAll('[data-gap]').length; return flatHtml(x); };
+    const blocks = mdBlocks(md).map((raw) => { const plain = mdPlain(raw); return { raw, plain, n: norm(plain), pics: (raw.match(/<svg\b|!\[|<img\b/g) || []).length, after: [] }; });
+    const starts = [];
+    let hay = '';
+    for (const b of blocks) { starts.push(hay.length); hay += b.n; }
+    const full = hay + norm(mdPlain(extra.join('\n')));
+    const at = (i) => { let k = 0; while (k < blocks.length - 1 && starts[k + 1] <= i) k++; return k; };
+    const shown = parts.map((u) => ({ u, segs: leaves(u).map(([el, t]) => ({ el, t, n: norm(t) })).filter((s) => s.n && !(known && s.n.length > 11 && hasText(s.n, known))) }));
+    const size = (xs) => xs.reduce((k, s) => k + s.n.length, 0);
+    const all = shown.flatMap((x) => x.segs), total = size(all);
+    const mdPics = blocks.reduce((k, b) => k + b.pics, 0) + extra.length;
+    // Nearly nothing of what's on screen came through: take the page's version whole.
+    if (total > 1 && size(all.filter((s) => hasText(s.n, full))) < total * 0.3) {
+      const mine = shown.filter((x) => x.segs.length || drawnIn(x.u) || x.u.matches('img') || x.u.querySelector('img, [data-math]'));
+      res.md = [...mine.map((x) => put(x.u)), ...(mdPics > extra.length ? [md] : [])].join('\n\n');
+      res.found = mine.length;
+      return res;
+    }
+    const head = [];
+    const add = (k, html) => {
+      const gap = /<svg\b|<img\b/.test(html) ? blocks.find((b) => b.raw.includes(CHART_GAP)) : null;
+      if (gap) gap.raw = gap.raw.replace(CHART_GAP, () => `\n\n${html}\n\n`);
+      else (k < 0 ? head : blocks[k].after).push(html);
+      res.found++;
+    };
+    let cur = -1, lost = Math.max(0, parts.reduce((k, u) => k + drawnIn(u), 0) - mdPics); // drawings the Markdown doesn't have
+    for (const { u, segs } of shown) {
+      const isUi = u.hasAttribute('data-ui'), art = drawnIn(u);
+      const photos = !mdPics && !art && (u.matches('img') || !!u.querySelector('img'));
+      const from = cur > 0 ? starts[cur] : 0;
+      for (const s of segs) {
+        if (s.n.length < 8) continue;
+        let i = hay.indexOf(s.n, from);
+        if (i < 0) i = hay.indexOf(s.n);
+        if (i < 0 && s.n.length >= 24 && hasText(s.n, hay)) for (let j = 0; i < 0 && j + 12 <= s.n.length; j += 4) i = hay.indexOf(s.n.slice(j, j + 12), from);
+        if (i >= 0) s.at = at(i);
+      }
+      const hits = segs.filter((s) => s.at != null).map((s) => s.at);
+      if (isUi && hits.length) {
+        const a = Math.min(...hits), z = Math.max(...hits), region = blocks.slice(a, z + 1);
+        cur = Math.max(cur, z);
+        if (region.some((b) => /data-ui="(quiz|opt)"/.test(b.raw))) continue; // can be answered in the reader, as it is
+        const rp = region.map((b) => b.plain).join(' '), rn = region.map((b) => b.n).join(''), rw = wordsOf(rp), nums = countNums(rp);
+        const moved = [...countNums(segs.map((s) => s.t).join(' '))].some(([n, k]) => k > (nums.get(n) || 0));
+        const miss = segs.filter((s) => (s.n.length < 4 ? ![...wordsOf(s.t)].every((x) => rw.has(x)) : !hasText(s.n, rn)));
+        const undrawn = art > 0 && lost > 0 && !region.some((b) => b.pics);
+        if (!miss.length && !moved && !undrawn) continue;
+        if (undrawn) lost -= art;
+        // The page's version replaces the source's when they are the same thing.
+        const un = norm(u.textContent), rpics = region.reduce((k, b) => k + b.pics, 0);
+        let n = 0, hit = 0;
+        for (let i = 0; i + 8 <= rn.length; i += 4) { n++; if (un.includes(rn.slice(i, i + 8))) hit++; }
+        if (hit / (n || 1) >= 0.4 && art + u.querySelectorAll('img').length >= rpics) {
+          region.forEach((b, i) => { b.raw = i ? '' : put(u); });
+          res.found++;
+        } else if (miss.some((s) => s.n.length >= 12) || undrawn || moved) add(z, put(u));
+        continue;
+      }
+      if (isUi || !hits.length) {
+        const there = segs.length > 0 && segs.every((s) => hasText(s.n, full));
+        const draw = art > 0 && lost > 0;
+        if (draw) lost -= art;
+        else if (there || (!photos && size(segs) < 16)) continue;
+        add(cur, put(u));
+        continue;
+      }
+      // Prose: only the passages that are missing.
+      const gone = segs.filter((s) => s.at == null && s.n.length >= 16 && !hasText(s.n, full));
+      if (u.localName === 'table' && gone.length) { cur = Math.max(cur, ...hits); add(cur, put(u)); continue; }
+      for (const s of segs) {
+        if (s.at != null) { cur = Math.max(cur, s.at); continue; }
+        if (!gone.includes(s)) continue;
+        let el = s.el;
+        if (el.localName === 'li') { const ul = document.createElement('ul'); ul.append(el.cloneNode(true)); el = ul; }
+        add(cur, put(el));
+      }
+      if (art && lost > 0) { lost -= art; for (const x of u.querySelectorAll(DRAWN)) add(cur, put(x)); }
+    }
+    if (res.found) res.md = [...head, ...blocks.flatMap((b) => [b.raw, ...b.after])].filter(Boolean).join('\n\n');
+    return res;
+  };
+
+  // The chat's messages on the page as turns: { prompt, nodes, ids }.
+  const promptText = (n) => {
+    const b = chat.body(n), nl = (x) => (x.match(/\n/g) || []).length;
+    const it = b.innerText || '', tc = b.textContent || '';
+    return (nl(it) >= nl(tc.trim()) ? it : tc).trim();
+  };
+  const pageTurns = (known = new Set()) => {
+    const out = [], all = chatNodes();
+    for (const n of all) {
+      const role = chat.role(n), ids = known.size ? idsOn(n, known, all) : [];
+      if (role === 'user') out.push({ prompt: promptText(n), nodes: [], ids });
+      else if (role === 'assistant') {
+        if (!out.length) out.push({ prompt: null, nodes: [], ids: [] }); // its prompt isn't on the page
+        out[out.length - 1].nodes.push(n);
+        out[out.length - 1].ids.push(...ids);
+      }
+    }
+    return out;
+  };
+  // The same, when the site has changed how it marks its messages: each answer is found by
+  // its own words. Its passages are looked up on the page; the answer is the part that
+  // holds them all and nothing of another turn.
+  const turnsByText = (turns) => {
+    const root = document.querySelector('main, [role="main"]') || document.body;
+    const spots = leaves(root).map(([el, t]) => ({ el, n: norm(t) })).filter((x) => x.n.length > 11 && !x.el.closest('nav, aside, form, [contenteditable="true"]'));
+    const hay = turns.map((t) => norm(mdPlain(t.answers.join('\n'))));
+    const ask = turns.map((t) => norm(t.prompt)).map((p) => (p.length > 5 ? p : null));
+    const mine = turns.map(() => []), asked = turns.map(() => null);
+    for (const x of spots) {
+      const is = hay.flatMap((h, i) => (h.includes(x.n) ? [i] : []));
+      if (is.length === 1) mine[is[0]].push(x);
+      else if (!is.length) { const i = ask.findIndex((p, k) => p && !asked[k] && (p.startsWith(x.n) || x.n.startsWith(p))); if (i >= 0) asked[i] = x.el; }
+    }
+    return turns.flatMap((t, i) => {
+      const xs = mine[i];
+      if (!xs.length || (xs.length < 2 && xs[0].n.length < 40)) return [];
+      const foreign = [...mine.flatMap((m, k) => (k === i ? [] : m.map((x) => x.el))), ...asked.filter(Boolean)];
+      let n = xs[0].el;
+      while (n !== root && !xs.every((x) => n.contains(x.el))) n = n.parentElement;
+      if (foreign.some((f) => n.contains(f))) return [];
+      // A widget may stand beside the text: as much around it as is this answer's alone.
+      if (foreign.length) while (n.parentElement && n.parentElement !== root && !foreign.some((f) => n.parentElement.contains(f))) n = n.parentElement;
+      return [{ prompt: t.prompt, nodes: [n], ids: [], turn: t }];
+    });
+  };
+  // Compares the turns from an API with the ones on the page, newest first: fills in what
+  // is missing, and adds turns the API doesn't have yet (an answer still being written).
+  const checkTurns = (turns) => {
+    const st = { seen: 0, of: 0, found: 0, gaps: 0 };
+    let live = [];
+    try {
+      live = pageTurns(new Set(turns.flatMap((t) => t.ids || []).filter(Boolean)));
+      if (!live.some((l) => l.nodes.length)) { live = turnsByText(turns); st.byText = live.length; }
+    } catch { /* nothing to compare with */ }
+    const key = (s) => norm(s).slice(0, 80);
+    const same = (t, l) => {
+      if (l.turn) return l.turn === t;
+      if (l.ids.some((id) => id && t.ids?.includes(id))) return true;
+      const a = key(t.prompt), b = key(l.prompt);
+      return !!a && !!b && (a === b || (Math.min(a.length, b.length) > 11 && (a.startsWith(b) || b.startsWith(a))));
+    };
+    let k = turns.length - 1, newest = -1;
+    for (let d = live.length - 1; d >= 0; d--) {
+      const l = live[d];
+      let m = k;
+      while (m >= 0 && !same(turns[m], l)) m--;
+      if (m < 0) continue;
+      newest = Math.max(newest, d);
+      k = m - 1;
+      if (!l.nodes.length) continue;
+      const t = turns[m];
+      try {
+        const r = reconcile(t.answers.join('\n\n---\n\n'), l.nodes, { known: norm(t.known), extra: t.extras || [] });
+        if (r.found) t.answers = [r.md];
+        st.seen++;
+        st.found += r.found;
+        st.gaps += r.gaps;
+      } catch (e) { st.error = String(e?.message || e).slice(0, 60); }
+    }
+    // Newer than anything the API sent. (Nothing in common at all: another chat's leftovers.)
+    for (const l of newest >= 0 ? live.slice(newest + 1) : []) {
+      const r = l.nodes.length ? reconcile('', l.nodes) : { md: '', gaps: 0 };
+      if (!l.prompt && !r.md) continue;
+      turns.push({ prompt: l.prompt || '', answers: r.md ? [r.md] : [] });
+      st.seen++;
+      st.found++;
+      st.gaps += r.gaps;
+    }
+    st.of = turns.filter((t) => t.answers.length || t.extras?.length).length;
+    return st;
+  };
+  const stillWriting = () => !!chat && !!document.querySelector('[data-testid="stop-button"], [data-is-streaming="true"], button[aria-label="Stop generating" i], button[aria-label="Stop response" i], button[aria-label="Stop streaming" i]');
+  // Pictures only this page can load (blob:, or the site's own behind your sign-in), in
+  // what was taken from the page: passed on as data.
+  const inlinePics = async (turns) => {
+    const urls = new Set();
+    for (const t of turns) for (const a of t.answers) for (const m of a.matchAll(/<img\b[^>]*?\bsrc="((?:blob:|https?:)[^"]+)"/g)) if (m[1].startsWith('blob:') || m[1].startsWith(location.origin + '/')) urls.add(m[1]);
+    await Promise.all([...urls].slice(0, 24).map(async (raw) => {
+      try {
+        const b = await Promise.race([fetch(raw.replace(/&amp;/g, '&'), { credentials: 'include' }).then((r) => r.blob()), new Promise((_, no) => setTimeout(no, 4000))]);
+        if (!b.type.startsWith('image/') || b.size > 6e6) return;
+        const d = await blobData(b);
+        for (const t of turns) t.answers = t.answers.map((a) => a.split(`src="${raw}"`).join(`src="${d}"`));
+      } catch { /* the address will do */ }
+    }));
+  };
+
+  // Something in a message this doesn't know: its words, if it has any. Objects are
+  // searched for the fields that usually hold text.
+  const wordsIn = (v, d = 0) => {
+    if (typeof v === 'string') return v.trim();
+    if (!v || typeof v !== 'object' || d > 4) return '';
+    if (Array.isArray(v)) return v.map((x) => wordsIn(x, d + 1)).filter(Boolean).join('\n\n');
+    const out = [];
+    for (const k of ['title', 'name', 'heading', 'question', 'text', 'markdown', 'content', 'body', 'description', 'summary', 'caption', 'value', 'transcript', 'items', 'parts', 'children', 'rows', 'questions', 'options', 'steps', 'ingredients', 'variants', 'places']) {
+      const t = v[k] != null && typeof v[k] !== 'number' ? wordsIn(v[k], d + 1) : '';
+      if (t && !out.includes(t)) out.push(t);
+    }
+    return out.join('\n\n');
+  };
+  const unread = (kind) => `*[A part of this answer couldn’t be read${kind ? ` (${String(kind).replace(/[^\w .-]/g, '').slice(0, 40)})` : ''}. It’s on the chat’s own page.]*`;
+
   const gpt = /^(chatgpt\.com|chat\.openai\.com)$/.test(location.hostname) && location.pathname.match(/\/(c|share)\/([\w-]{20,})/);
   let gptDbg = null;
   if (gpt) {
@@ -1253,7 +1943,20 @@ async function extract() {
       }
       const conv = j.conversation_id || gpt[2];
       const chain = [];
-      for (let id = j.current_node; id && j.mapping?.[id]; id = j.mapping[id].parent) chain.unshift(j.mapping[id].message);
+      // The branch on screen: the API's current one, unless the page shows another (an
+      // earlier version of a prompt or an answer, picked with ‹ 2/3 ›).
+      let leaf = j.current_node;
+      const path = new Set();
+      for (let id = leaf; id && j.mapping?.[id] && !path.has(id); id = j.mapping[id].parent) path.add(id);
+      const ids = new Set(Object.keys(j.mapping || {})), onPage = chatNodes();
+      const last = onPage.flatMap((n) => idsOn(n, ids, onPage)).at(-1);
+      if (last && !path.has(last)) {
+        const kids = new Map();
+        for (const [id, n] of Object.entries(j.mapping)) if (n?.parent) kids.set(n.parent, [...(kids.get(n.parent) || []), id]);
+        leaf = last;
+        for (let n = 0; kids.has(leaf) && n < 5000; n++) leaf = kids.get(leaf).at(-1);
+      }
+      for (let id = leaf; id && j.mapping?.[id]; id = j.mapping[id].parent) chain.unshift(j.mapping[id].message);
       // ChatGPT marks citations, entities and image results in the text with private-use
       // characters (citeturn0search3); what they stand for is in the
       // message's content_references. Citations become small links to their sources,
@@ -1298,8 +2001,33 @@ async function extract() {
         if (s === t) return t;
         return s.replace(/^\s*#{1,6}[ \t]*My request:?[ \t]*\n/i, '').trim();
       };
-      const textOf = (m) => unmark(m?.content?.content_type === 'text' || m?.content?.content_type === 'multimodal_text'
-        ? (m.content.parts || []).filter((p) => typeof p === 'string').join('\n\n') : '', m).trim();
+      // Kinds of message that aren't the answer (its thinking, its tools). Any other kind,
+      // or a part that isn't text or a picture, is one ChatGPT added since: its words.
+      const INNER = /^(thoughts|reasoning_recap|model_editable_context|user_editable_context|system_error|code|execution_output|tether_\w+|computer_output|sonic_webpage)$/;
+      const partText = (p) => (typeof p === 'string' ? p : p?.asset_pointer || /asset_pointer/.test(p?.content_type || '') ? '' : wordsIn(p));
+      const textOf = (m) => {
+        const c = m?.content;
+        if (!c || INNER.test(c.content_type || '')) return '';
+        return unmark(Array.isArray(c.parts) ? c.parts.map(partText).filter(Boolean).join('\n\n') : wordsIn(c), m).trim();
+      };
+      // The answer's source as Markdown. One that can't be worked out is shown as plain
+      // text, or said to be missing, rather than ending the whole chat or vanishing.
+      let gaps = 0;
+      const answerMd = (m, raw, ctx) => {
+        let t = '';
+        try { t = uiToMd(raw, ctx); } catch { /* plain text below */ }
+        if (t) return t;
+        if (raw) {
+          const plain = raw.replace(/<[^<>]*>/g, ' ').replace(/[ \t]+/g, ' ').trim();
+          if (norm(plain).length > 2 && !/[{}]/.test(plain)) return plain;
+          gaps++;
+          return unread(/<([A-Za-z][\w-]*)/.exec(raw)?.[1]);
+        }
+        const odd = INNER.test(m?.content?.content_type || '') ? null : (m?.content?.parts || []).find((p) => p && typeof p === 'object' && !p.asset_pointer);
+        if (!odd) return '';
+        gaps++;
+        return unread(odd.content_type || odd.type);
+      };
       // Pictures ChatGPT looked up while drawing an answer are only on the page: the
       // answer's own pictures, in order, for its picture components to use.
       // A message on the page: data-message-id, or since ChatGPT's late-2026 redesign
@@ -1448,19 +2176,22 @@ async function extract() {
         if (role === 'user') {
           if (m.metadata?.is_visually_hidden_from_conversation) continue;
           const t = ownWords(textOf(m)), imgs = imagesOf(m);
-          if (!t && !imgs.length) continue;
-          turns.push({ prompt: t, answers: [], images: [] });
+          const files = (m.metadata?.attachments || []).filter((a) => a?.name && !/^image\//.test(a.mime_type || a.mimeType || '')).map((a) => a.name);
+          if (!t && !imgs.length && !files.length) continue;
+          turns.push({ prompt: t, answers: [], images: [], files, ids: [m.id] });
           imgs.forEach((p) => pending.push([turns.length - 1, 'images', p]));
         } else if (role === 'assistant' && to === 'all') {
           if (m.metadata?.is_visually_hidden_from_conversation) continue;
-          const raw = textOf(m);
+          const raw = textOf(m), mine = turns[turn()];
+          (mine.ids ??= []).push(m.id);
+          if (m.content?.content_type === 'thoughts') mine.known = `${mine.known || ''} ${(m.content.thoughts || []).map((x) => `${x?.summary || ''} ${x?.content || ''}`).join(' ')}`;
           // Pictures to look for: what the answer's picture components show and ChatGPT
           // didn't keep with the message (a dry run collects them, templates included);
           // they're found after this loop.
           const want = [];
-          if (/<\w*(Image|Photo|Picture)|<img\b/i.test(raw)) uiToMd(raw, { want, gen: genOf(m) });
-          if (want.length) { const a = turns[turn()].answers; a.push(''); looks.push({ list: a, at: a.length - 1, raw, id: m.id, want: [...new Set(want)], gen: () => genOf(m) }); }
-          else { const t = uiToMd(raw, { gen: genOf(m) }); if (t) turns[turn()].answers.push(t); }
+          if (/<\w*(Image|Photo|Picture)|<img\b/i.test(raw)) try { uiToMd(raw, { want, gen: genOf(m) }); } catch { /* answerMd copes */ }
+          if (want.length) { const a = turns[turn()].answers; a.push(''); looks.push({ m, list: a, at: a.length - 1, raw, id: m.id, want: [...new Set(want)], gen: () => genOf(m) }); }
+          else { const t = answerMd(m, raw, { gen: genOf(m) }); if (t) mine.answers.push(t); }
         } else if (role === 'assistant' && /^canmore\.create_textdoc$/.test(to)) {
           const c = json(m.content?.text || m.content?.parts?.[0] || '');
           if (!c) continue;
@@ -1516,7 +2247,7 @@ async function extract() {
         return null;
       };
       await findPictures(looks, api);
-      for (const l of looks) l.list[l.at] = uiToMd(l.raw, { imgs: l.imgs, found: l.found, gen: l.gen() });
+      for (const l of looks) l.list[l.at] = answerMd(l.m, l.raw, { imgs: l.imgs, found: l.found, gen: l.gen() });
       for (const t of turns) t.answers = t.answers.filter(Boolean);
       const got = await Promise.all(pending.slice(0, 24).map(([, , p]) => Promise.race([fetchImg(p), new Promise((res) => setTimeout(() => res(null), 5000))])));
       pending.slice(0, 24).forEach(([t, where, p], i) => {
@@ -1525,10 +2256,15 @@ async function extract() {
         else turns[t].answers.push(src ? '![Image](' + src + ')' : '*An image ChatGPT made (couldn’t be fetched).*');
       });
       placeArtifacts(turns, docs, 'Canvas');
-      gptDbg = { api: turns.length, canvas: docs.length, images: got.filter(Boolean).length + '/' + pending.length, ...(shared ? { shared: true } : {}) };
-      if (turns.length) {
+      const check = checkTurns(turns);
+      check.gaps += gaps;
+      await inlinePics(turns);
+      if (turns[0] && !['prompt', 'answers', 'extras', 'images', 'files'].some((k) => turns[0][k]?.length)) turns.shift();
+      gptDbg = { api: turns.length, check, canvas: docs.length, images: got.filter(Boolean).length + '/' + pending.length, ...(shared ? { shared: true } : {}) };
+      // Prompts with no answer at all, while the page shows some: read it from there.
+      if (turns.some((t) => t.answers.length || t.extras?.length) || (turns.length && !pageTurns().some((l) => l.nodes.length))) {
         const content = chatDoc('ChatGPT', j.title || 'ChatGPT conversation', turns);
-        return { kind: 'markdown', chat: 'ChatGPT', title: j.title || title(), url: location.href, content, text: content.length, dbg: gptDbg };
+        return { kind: 'markdown', chat: 'ChatGPT', title: j.title || title(), url: location.href, content, text: content.length, streaming: stillWriting(), dbg: gptDbg };
       }
     } catch (e) { gptDbg = { api: String(e?.message || e).slice(0, 60) }; }
   }
@@ -1552,11 +2288,36 @@ async function extract() {
       if (!chain.length) chain = [...all].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
       // With web search, one paragraph arrives as several text pieces, each with the
       // sources it cites: put them back together, the sources as links after each.
+      let gaps = 0;
+      // Claude's visuals use classes and colour names its own page defines; these stand in.
+      const RAMP = { purple: '#7F77DD', teal: '#1D9E75', coral: '#D85A30', pink: '#D4537E', gray: '#888780', blue: '#378ADD', green: '#639922', amber: '#BA7517', red: '#E24B4A' };
+      const VISUAL_CSS = `<style>svg{--color-text-primary:#222;--color-text-secondary:#666;--color-text-tertiary:#999;--color-border-primary:#888;--color-border-secondary:#aaa;--color-border-tertiary:#ccc;--color-background-primary:#fff;--color-background-secondary:#f4f4f2;--color-background-tertiary:#eaeae6}.t,.ts,.th{font-family:system-ui,sans-serif;font-size:14px;fill:#222}.ts{font-size:12px;fill:#666}.th{font-weight:500}.box{fill:#f4f4f2;stroke:#aaa;stroke-width:.5}.arr{stroke:#666;stroke-width:1.5;fill:none}.leader{stroke:#999;stroke-width:.5;stroke-dasharray:4 3;fill:none}${Object.entries(RAMP).map(([k, v]) => `${['rect', 'circle', 'ellipse', 'path'].map((e) => `.c-${k} ${e},${e}.c-${k}`).join(',')}{fill:${v};fill-opacity:.16;stroke:${v};stroke-width:.5}`).join('')}</style>`;
+      // What a tool draws in the answer itself, where it stands: a visual Claude wrote
+      // (SVG or HTML), or a card (a recipe, a message draft, choices) as its words.
+      const inlineOf = (c) => {
+        const x = c.type === 'tool_use' ? c.input : null;
+        if (!x || typeof x !== 'object') return '';
+        const code = [x.widget_code, x.svg, x.html].find((v) => typeof v === 'string' && /<\w/.test(v));
+        if (code) {
+          const svg = /^\s*(?:<style[\s\S]*?<\/style>\s*)?(<svg\b[\s\S]*<\/svg>)/i.exec(code)?.[1];
+          if (svg) return `<div>${svg.replace(/<svg\b[^>]*>/i, (m) => m + VISUAL_CSS).replace(/\s*\n\s*/g, ' ')}</div>`;
+          return artifactMd('Visual', { title: String(x.title || 'interactive').replace(/_/g, ' ').trim(), kind: 'html', content: code });
+        }
+        return /(_v\d+$|display|compose|ask_user|recipe|places|weather|chart)/.test(c.name || '') ? wordsIn(x) : '';
+      };
       const textOf = (m) => {
         if (!Array.isArray(m.content) || !m.content.length) return (m.text || '').trim();
         let out = '', joined = false;
         for (const c of m.content) {
-          if (c?.type !== 'text' || !c.text) { if (c?.type) joined = false; continue; }
+          if (!c?.type || (c.type === 'text' && !c.text)) continue;
+          if (c.type !== 'text') {
+            joined = false;
+            let w = inlineOf(c);
+            // Thinking and tools are not the answer. A kind that isn't known: its words.
+            if (!w && !/^(thinking|redacted_thinking|token_budget|flag|image|document|\w*tool_use|\w*tool_result)$/.test(c.type) && !(w = wordsIn(c))) { gaps++; w = unread(c.type); }
+            if (w) out += `${out ? '\n\n' : ''}${w}`;
+            continue;
+          }
           const src = (c.citations || []).map((x) => ({ url: x?.url || x?.details?.url || x?.source?.url || x?.metadata?.url, source: x?.details?.source || x?.source?.name }));
           const links = cite(src);
           out += (out && !joined ? '\n\n' : '') + c.text.replace(/\s*$/, (ws) => links + ws);
@@ -1571,14 +2332,34 @@ async function extract() {
       const byExt = (p) => { const e = (p.match(/\.(\w+)$/) || [])[1]?.toLowerCase() || '';
         return { kind: /^(md|markdown)$/.test(e) ? 'markdown' : /^html?$/.test(e) ? 'html' : e === 'svg' ? 'svg' : /^(mmd|mermaid)$/.test(e) ? 'mermaid' : 'code', lang: LANG[e] ?? e }; };
       const arts = new Map();
-      const turns = [];
+      const turns = [], shots = []; // shots: pictures in your prompts, [turn, address]
       for (const m of chain) {
         const t = textOf(m);
-        if (m.sender === 'human') { turns.push({ prompt: t, answers: [] }); continue; }
+        if (m.sender === 'human') {
+          // What you attached: pictures (shown), files and pasted text (named).
+          const files = [...(m.files_v2?.length ? m.files_v2 : m.files || []), ...(m.attachments || [])].filter((f) => f && typeof f === 'object');
+          const isPic = (f) => f.file_kind === 'image' || /^image\//.test(f.file_type || '');
+          const mine = { ids: [m.uuid], prompt: t, answers: [], images: [], files: files.filter((f) => !isPic(f)).map((f) => f.file_name || 'pasted text') };
+          turns.push(mine);
+          for (const c of Array.isArray(m.content) ? m.content : []) {
+            const p = c?.type === 'image' ? c.source || c : null;
+            if (p?.data && /^image\//.test(p.media_type || '')) mine.images.push(`data:${p.media_type};base64,${p.data}`);
+            else if (p && !files.some(isPic)) { if (p.url) shots.push([mine, p.url]); else mine.files.push('a picture'); }
+          }
+          for (const f of files.filter(isPic)) {
+            const u = f.preview_url || f.preview_asset?.url || f.thumbnail_url;
+            if (u) shots.push([mine, u]); else mine.files.push(f.file_name || 'a picture');
+          }
+          continue;
+        }
         if (m.sender !== 'assistant') continue;
         if (!turns.length) turns.push({ prompt: '', answers: [] });
         const at = turns.length - 1;
+        (turns[at].ids ||= []).push(m.uuid);
         if (t) turns[at].answers.push(t);
+        // On the page, but not the answer: its thinking, and what its tools said they did.
+        const aside = (Array.isArray(m.content) ? m.content : []).filter((c) => /thinking|tool/.test(c?.type || '') && !inlineOf(c));
+        turns[at].known = [turns[at].known, ...aside.map((c) => [c.thinking, ...(c.summaries || []).map((x) => x?.summary), c.message, c.input?.description, c.display_content ? JSON.stringify(c.display_content) : ''].filter((x) => typeof x === 'string').join(' '))].join(' ');
         for (const c of Array.isArray(m.content) ? m.content : []) {
           if (c?.type !== 'tool_use' || !c.input) continue;
           const x = c.input;
@@ -1600,32 +2381,29 @@ async function extract() {
         }
       }
       placeArtifacts(turns, [...arts.values()], 'Artifact');
-      gptDbg = { api: turns.length, artifacts: arts.size };
+      await Promise.all(shots.slice(0, 24).map(async ([t, u]) => {
+        let d = null;
+        try {
+          const b = await Promise.race([fetch(new URL(u, location.href).href, { credentials: 'include' }).then((x) => (x.ok ? x.blob() : null)), new Promise((res) => setTimeout(() => res(null), 5000))]);
+          if (b?.type.startsWith('image/') && b.size < 8e6) d = await blobData(b);
+        } catch { /* said below */ }
+        if (d) t.images.push(d); else t.files.push('a picture (couldn’t be fetched)');
+      }));
+      const check = checkTurns(turns);
+      check.gaps += gaps;
+      await inlinePics(turns);
+      if (turns[0] && !['prompt', 'answers', 'extras', 'images', 'files'].some((k) => turns[0][k]?.length)) turns.shift();
+      gptDbg = { api: turns.length, check, artifacts: arts.size };
       if (turns.some((t) => t.answers.length || t.extras?.length)) {
         const name = j.name || title().replace(/\s*[-|·]\s*Claude$/i, '');
         const content = chatDoc('Claude', name || 'Claude conversation', turns);
-        return { kind: 'markdown', chat: 'Claude', title: name || title(), url: location.href, content, text: content.length, dbg: gptDbg };
+        return { kind: 'markdown', chat: 'Claude', title: name || title(), url: location.href, content, text: content.length, streaming: stillWriting(), dbg: gptDbg };
       }
     } catch (e) { gptDbg = { api: String(e?.message || e).slice(0, 60) }; }
   }
 
   // 1b. AI chats (ChatGPT, Claude, Gemini): the whole conversation, each prompt a heading
   // (like Claude Code sessions), not the one reply Readability would pick.
-  // ChatGPT: data-message-author-role, or since its late-2026 redesign the prompt's
-  // bubble and the answer's text (data-user-message-bubble / data-markdown-text-style).
-  const GPT_DOM = {
-    msg: '[data-message-author-role], [data-user-message-bubble], [data-markdown-text-style="assistant-message"]',
-    role: (n) => n.getAttribute('data-message-author-role') || (n.matches('[data-user-message-bubble]') ? 'user' : 'assistant'),
-    body: (n) => n.querySelector('.markdown') || n,
-    name: 'ChatGPT',
-  };
-  const CHATS = {
-    'chatgpt.com': GPT_DOM,
-    'chat.openai.com': GPT_DOM,
-    'claude.ai': { msg: '[data-testid="user-message"], [data-is-streaming], .font-claude-response, .font-claude-message', role: (n) => (n.matches('[data-testid="user-message"]') ? 'user' : 'assistant'), body: (n) => n, name: 'Claude' },
-    'gemini.google.com': { msg: 'user-query, model-response', role: (n) => (n.localName === 'user-query' ? 'user' : 'assistant'), body: (n) => n.querySelector('.query-text, message-content') || n, name: 'Gemini' },
-  };
-  const chat = CHATS[location.hostname];
   // Gemini keeps only the latest turns on the page and loads older ones as you scroll
   // up: scroll its history to the top until no more arrive, then put it back.
   if (location.hostname === 'gemini.google.com' && document.querySelector('user-query')) {
@@ -1644,7 +2422,7 @@ async function extract() {
       sc.scrollTop = sc.scrollHeight - fromBottom;
     }
   }
-  const msgs = chat ? [...document.querySelectorAll(chat.msg)].filter((n, i, all) => !all.some((o) => o !== n && o.contains(n))) : [];
+  const msgs = chatNodes();
   if (msgs.length) {
     const turns = []; // { prompt, answers: [html] }
     // Gemini: pictures it made sit outside the answer's text, and a canvas appears in the
@@ -1667,7 +2445,7 @@ async function extract() {
     };
     for (const n of msgs) {
       const role = chat.role(n);
-      const b = chat.body(n).cloneNode(true);
+      const b = role === 'assistant' ? liveCopy(chat.body(n), true) : chat.body(n).cloneNode(true);
       if (role === 'user') {
         // Whichever keeps the line breaks (innerText depends on the page's CSS).
         const nl = (x) => (x.match(/\n/g) || []).length;
@@ -1684,22 +2462,11 @@ async function extract() {
       } else if (role === 'assistant') {
         if (!turns.length) turns.push({ prompt: '', answers: [] });
         if (gem) geminiExtras(n, b);
-        // Citation chips and footnote markers: a small link to the source, or nothing.
-        b.querySelectorAll('source-footnote, source-inline-chip, sources-carousel-inline, sources-carousel, [data-testid*="citation"], .citation-pill')
-          .forEach((el) => {
-            if (!b.contains(el)) return;
-            const a = el.querySelector('a[href^="http"]') || el.closest('a[href^="http"]');
-            if (!a || el.matches('sources-carousel-inline, sources-carousel')) { el.remove(); return; }
-            const sup = document.createElement('sup'), link = document.createElement('a');
-            link.href = a.href;
-            link.textContent = (a.textContent || '').trim().replace(/\s*\+\d+$/, '').slice(0, 40) || host(a.href);
-            sup.append(link);
-            el.replaceWith(sup);
-          });
+        tidyCites(b);
         clean(b);
         // Move the children rather than copying innerHTML: Gemini enforces Trusted Types.
-        b.querySelectorAll('h1, h2, h3').forEach((h) => { const x = document.createElement(h.localName === 'h3' ? 'h4' : 'h3'); x.append(...h.childNodes); h.replaceWith(x); });
-        turns[turns.length - 1].answers.push(b.innerHTML);
+        slim(lowerHeads(b));
+        turns[turns.length - 1].answers.push(b.hasAttribute('data-ui') ? b.outerHTML : b.innerHTML);
       }
     }
     const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1732,7 +2499,7 @@ async function extract() {
     }).join('');
     const tt = document.title.replace(/\s*[-|·]\s*(ChatGPT|Claude|Gemini)$/i, '').trim() || `${chat.name} chat`;
     const text = turns.reduce((n, t) => n + t.prompt.length + t.answers.join('').length, 0);
-    return { kind: 'html', chat: chat.name, title: tt, url: location.href, content: out, text, dbg: { ...gptDbg, dom: msgs.length } };
+    return { kind: 'html', chat: chat.name, title: tt, url: location.href, content: out, text, streaming: stillWriting(), dbg: { ...gptDbg, dom: msgs.length } };
   }
 
   // 2. GitHub: the Markdown itself where we can get it, else GitHub's rendered posts.
@@ -1815,11 +2582,50 @@ async function extract() {
     }
   }
 
-  // 4. Articles, newsletters, blogs: Readability (Firefox Reader View's engine).
+  // 4. Articles, newsletters, blogs: Readability (Firefox Reader View's engine), given
+  // the page as it's drawn: what sits in open shadow roots (web components) put in place,
+  // charts on a canvas or styled by the page's CSS as pictures.
+  const drawnPage = () => {
+    const copy = document.cloneNode(true);
+    const a = [...document.querySelectorAll('*')], b = [...copy.querySelectorAll('*')];
+    if (a.length !== b.length) return copy;
+    a.forEach((el, i) => {
+      try {
+        if (el.shadowRoot) {
+          if (el.parentElement?.closest('nav, header, footer, aside')) return;
+          const live = liveCopy(el);
+          if (live.textContent.trim()) { const d = copy.createElement('div'); d.append(...live.childNodes); b[i].replaceWith(d); }
+        } else if (el.localName === 'canvas' || (el.localName === 'svg' && !el.parentElement?.closest('svg'))) {
+          const [w, h] = sizeOf(el);
+          if (w < 160 || h < 90 || el.closest('button, a, nav, header, footer')) return;
+          const shot = el.localName === 'canvas' ? canvasShot(el) : svgShot(el);
+          if (shot) b[i].replaceWith(shot);
+        }
+      } catch { /* as it was */ }
+    });
+    return copy;
+  };
+  const mainOf = (d) => d.querySelector('main, [role="main"]') || d.querySelector('article') || d.body;
+  const AROUND = 'nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="dialog"]';
+  // Mostly cards, hardly any prose (a dashboard, a tool, a set of results): not an
+  // article, whatever Readability makes of it. Read as it's drawn (5, below).
+  const mostlyCards = (words) => {
+    if (words > norm(mainOf(document).textContent).length * 0.4) return false;
+    const live = liveCopy(mainOf(document), true, AROUND);
+    const inCards = [...live.querySelectorAll('.gr-ui')].reduce((k, x) => k + norm(x.textContent).length, 0);
+    return inCards > norm(live.textContent).length * 0.4;
+  };
   try {
     // eslint-disable-next-line no-undef
-    const art = new Readability(mathify(document.cloneNode(true)), { keepClasses: false }).parse();
-    if (art?.content && (art.textContent || '').trim().length > 200) {
+    const art = new Readability(mathify(drawnPage()), { keepClasses: false }).parse();
+    // Readability picks one part of the page. When it left out most of the prose in the
+    // main part (a page of several sections or posts), the main part is read whole.
+    const prose = (root) => [...root.querySelectorAll('p, li, blockquote, pre, td')].filter((p) => !p.closest('nav, header, footer, aside, [class*="comment" i], [id*="comment" i], [class*="related" i]') && !p.querySelector('p, li')).map((p) => norm(p.textContent)).filter((t) => t.length > 60);
+    const got = norm(art?.textContent), whole = document.querySelectorAll('main, [role="main"]').length === 1 ? document.querySelector('main, [role="main"]') : null;
+    const ps = whole ? prose(whole) : [];
+    const size = (xs) => xs.reduce((k, t) => k + t.length, 0);
+    const partial = size(ps) > 1200 && size(ps.filter((t) => hasText(t, got))) < size(ps) * 0.5;
+    if (!partial && !(whole && mostlyCards(size(ps))) && art?.content && (art.textContent || '').trim().length > 200) {
       const div = document.createElement('div');
       div.innerHTML = art.content;
       const text = art.textContent.trim().length;
@@ -1829,9 +2635,14 @@ async function extract() {
 
   // 5. Anything else: the main part of the page as it is. Little text here usually
   // means the real content is in an iframe; "weak" asks the caller to look there.
-  const main = (document.querySelector('article, main, [role="main"]') || document.body).cloneNode(true);
-  main.querySelectorAll('nav, header, footer, aside').forEach((n) => n.remove());
+  let main = mainOf(mathify(drawnPage()));
+  main.querySelectorAll(AROUND).forEach((n) => n.remove());
   clean(main);
+  try {
+    const live = slim(clean(mathify(liveCopy(mainOf(document), true, AROUND))));
+    // Less than half of the words: the rest is hidden (a menu, or "read more"); keep it all.
+    if (norm(live.textContent).length >= norm(main.textContent).length * 0.5) { main = document.createElement('div'); main.append(live); }
+  } catch { /* as it was */ }
   const text = main.textContent.replace(/\s+/g, ' ').trim().length;
   return { kind: 'html', title: title(), url: location.href, content: main.innerHTML, text, weak: text < 400, dbg: chat ? { ...gptDbg, dom: 0 } : undefined };
 }

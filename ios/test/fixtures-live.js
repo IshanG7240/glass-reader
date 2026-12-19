@@ -1,0 +1,131 @@
+// Made-up pages where the source and the screen disagree, or that the reader has no code
+// for. Each says what must be read (text), what must not (absent: a value the page no
+// longer shows), and what must be there exactly once (once: nothing read twice).
+
+'use strict';
+
+const NONCE = 'test-nonce-123';
+const CSP = { 'content-security-policy': `default-src 'self'; script-src 'nonce-${NONCE}'; img-src * blob: data:; style-src 'self' 'unsafe-inline'` };
+const page = (title, body, css = '') => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<style>body{margin:0;font:16px/1.5 system-ui;background:#fff;color:#222}main{display:block;max-width:820px;margin:0 auto;padding:20px}${css}</style></head><body>${body}</body></html>`;
+const script = (js) => `<script nonce="${NONCE}">${js}</script>`;
+const para = (topic) => `<p>The ${topic} chapter explains how the parts fit together, what can go wrong when one of them is missing, and how to tell early that it has.</p>
+<p>Nothing about ${topic} needs special tools: a notebook, some patience and an honest look at the numbers will do for most people.</p>`;
+
+// A card as a page draws it: a caption, a big figure, two tinted boxes, a slider moved by
+// hand, a chart its code drew. cls: what this site calls things.
+const card = (value, c = 'x') => `<div class="${c}-1" style="display:flex;flex-direction:column;gap:8px;border:1px solid #ccc;border-radius:14px;padding:16px">
+  <span class="${c}-2" style="display:block;font-size:12px;color:#777">Planned split</span>
+  <div class="${c}-3" style="display:flex;justify-content:space-between"><div><span style="display:block;font-size:30px"><strong>${value * 20}</strong> GiB</span></div><div><span style="display:block">of 400 GiB in all</span></div></div>
+  <div style="display:flex"><div style="background:rgb(217,119,50);padding:8px;flex:1">Linux side</div><div style="background:rgb(52,120,197);padding:8px;flex:1">Windows side</div></div>
+  <div id="knob" role="slider" tabindex="0" aria-label="Share" aria-valuemin="1" aria-valuemax="12" aria-valuenow="${value}"><span style="display:block;height:6px;background:#ddd"></span></div>
+  <svg width="300" height="90" viewBox="0 0 300 90"><rect x="10" y="20" width="${value * 20}" height="30" style="fill:rgb(13,148,136)"></rect><text x="10" y="75">Bar for ${value} shares</text></svg>
+</div>`;
+// The same card as ChatGPT's source has it, still at its first setting (3 → 60 GiB).
+const CARD_SRC = `{@body const [n,setN]=DIL.useState(3)}
+<card gap={3}>
+  <caption>Planned split</caption>
+  <row><title size="2xl">**{n*20}** GiB</title><text>of 400 GiB in all</text></row>
+  <row><box background="#d97732">Linux side</box><box background="#3478c5">Windows side</box></row>
+  <slider label="Share" min={1} max={12} value={n} onChange={setN}/>
+</card>`;
+
+const ids = ['11111111-aaaa-4bbb-8ccc-000000000001', '11111111-aaaa-4bbb-8ccc-000000000002', '11111111-aaaa-4bbb-8ccc-000000000003', '11111111-aaaa-4bbb-8ccc-000000000004'];
+const ASK1 = 'How should I split the disk between the two systems?', ASK2 = 'And what should I check before I start?';
+const INTRO = 'Give each system the space its own programs need, and leave some of the disk unassigned for later.';
+const OUTRO = 'You can move the border again afterwards, though it takes a restart and some waiting.';
+const CHECKS = ['Back up everything you would miss.', 'Plug the laptop into the mains.', 'Write down the recovery key before anything else.'];
+const gptConversation = (title) => {
+  const mapping = { root: { message: null, parent: null } };
+  let parent = 'root';
+  const add = (id, role, parts) => { mapping[id] = { id, parent, message: { id, author: { role }, recipient: 'all', channel: role === 'assistant' ? 'final' : undefined, content: { content_type: 'text', parts } } }; parent = id; };
+  add(ids[0], 'user', [ASK1]);
+  // The last part is of a kind no reader has seen.
+  add(ids[1], 'assistant', [`${INTRO}\n\n${CARD_SRC}\n\n${OUTRO}`, { content_type: 'fancy_note', title: 'Rule of thumb', text: 'Keep a fifth of every disk empty.' }]);
+  add(ids[2], 'user', [ASK2]);
+  add(ids[3], 'assistant', [`${CHECKS.map((c) => `- ${c}`).join('\n')}\n\n{@body const [ok,setOk]=DIL.useState(false)}\n{#if ok}\n<text>All checks are done already.</text>\n{:else}\n<text>Three checks are still open.</text>\n{/if}`]);
+  return { title, current_node: parent, mapping };
+};
+const checksHtml = `<ul>${CHECKS.map((c) => `<li>${c}</li>`).join('')}</ul><div>Three checks are still open.</div>`;
+
+// ChatGPT as its page is now; a third answer is being written, which its API doesn't have.
+const gptNow = page('Disk split | ChatGPT', `<main><div data-app-action-timeline-scroll style="height:100vh;overflow-y:auto">
+${[[ASK1, `<p>${INTRO}</p>${card(7)}<p>${OUTRO}</p><p>Keep a fifth of every disk empty.</p>`, 0], [ASK2, checksHtml, 2]].map(([q, a, i]) => `<div data-virtualized-turn><div data-chatgpt-search-message-ids="${ids[i]}"><div data-user-message-bubble>${q}</div></div></div>
+<div data-virtualized-turn><div data-turn-activity-window>Thought about the disk for a while</div><div data-chatgpt-selection-message-id="${ids[i + 1]}"><div data-markdown-text-style="assistant-message">${a}</div></div><button>Copy</button></div>`).join('\n')}
+<div data-virtualized-turn><div><div data-user-message-bubble>Which of the two goes first?</div></div></div>
+<div data-virtualized-turn><div><div data-markdown-text-style="assistant-message"><p>Windows goes first, because its installer overwrites the start-up entry.</p></div></div></div>
+<button aria-label="Stop generating">■</button><div style="height:900px"></div></div></main>`);
+// The same chat after a redesign that renamed everything.
+const gptRenamed = page('Disk split, renamed | ChatGPT', `<nav><a href="/c/1">${ASK1}</a><a href="/c/2">Another chat</a></nav><main><div class="zq1">
+${[[ASK1, `<p>${INTRO}</p>${card(7, 'zq')}<p>${OUTRO}</p><p>Keep a fifth of every disk empty.</p>`], [ASK2, checksHtml]].map(([q, a]) => `<section class="zq2"><div class="zq3"><span>${q}</span></div></section><section class="zq2"><div class="zq4">${a}</div><button>Copy</button></section>`).join('\n')}</div></main>`);
+
+// Claude: a kind of block nobody knows, and a chart only the page has.
+const CLAUDE = '22222222-aaaa-4bbb-8ccc-00000000000a', CQ = 'Chart my running distances and tell me what stands out.';
+const C1 = 'Here is every week since the spring, with the longest run marked.', C2 = 'The jump in week nine stands out, and it is also when your rest days stopped.';
+const claudeConversation = {
+  name: 'Running', current_leaf_message_uuid: 'm2', chat_messages: [
+    { uuid: 'm1', parent_message_uuid: 'root', sender: 'human', content: [{ type: 'text', text: CQ }] },
+    { uuid: 'm2', parent_message_uuid: 'm1', sender: 'assistant', content: [{ type: 'thinking', thinking: 'Look at the weeks one by one.' }, { type: 'text', text: C1 }, { type: 'novel_card', title: 'Longest run', body: 'Week nine, twenty-one kilometres in one go.' }, { type: 'text', text: C2 }] },
+  ],
+};
+const DRAW = (id) => script(`const c=document.getElementById('${id}'),g=c.getContext('2d');g.fillStyle='#378add';[40,70,55,90].forEach((h,i)=>g.fillRect(20+i*60,100-h,40,h));`);
+const claudePage = page('Running - Claude', `<main><div data-testid="user-message"><p>${CQ}</p></div>
+<div data-is-streaming="false"><div>Look at the weeks one by one.</div><div class="standard-markdown"><p>${C1}</p></div><canvas id="runs" width="300" height="120"></canvas><div>Week nine, twenty-one kilometres in one go.</div><div class="standard-markdown"><p>${C2}</p></div></div></main>${DRAW('runs')}`);
+
+// A chat site the reader has never heard of.
+const otherChat = page('Garden plans', `<header>Sprout <a href="/pricing">Pricing</a></header><main><div class="chat-log">
+<div class="chat-user-message"><p>When do I plant the beans?</p></div>
+<div class="chat-assistant-message"><p>After the last frost, when the soil stays above twelve degrees at night for a week.</p>${card(5, 'sp')}<button>Regenerate</button></div>
+<div class="chat-user-message"><p>And the tomatoes?</p></div>
+<div class="chat-assistant-message"><p>Two weeks later than the beans, and only once they have hardened off outdoors.</p><canvas id="temps" width="300" height="120"></canvas></div>
+</div><textarea placeholder="Ask Sprout"></textarea></main>${DRAW('temps')}`);
+
+// A dashboard: no article, no chat. Cards, a control, a chart, a web component, a hidden menu.
+const dashboard = page('Solar panel monitor', `<nav><a href="/">Start</a><a href="/logout">Sign out of monitor</a></nav><main>
+<h1>Solar panel monitor</h1>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">${[['Made today', '18.4 kWh'], ['Used today', '11.2 kWh'], ['Sold today', '7.2 kWh']].map(([a, b]) => `<div style="border:1px solid #ddd;border-radius:10px;padding:12px"><div style="font-size:12px">${a}</div><div style="font-size:28px">${b}</div></div>`).join('')}</div>
+<h2>Battery</h2>${card(9, 'sol')}
+<div style="display:none">Secret maintenance menu</div>
+<h2>Roof</h2><roof-state></roof-state></main>${script(`customElements.define('roof-state',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<p>The east side is in shade until ten in the morning.</p>'}})`)}`);
+
+// An article whose body sits in web components, with a chart drawn on a canvas, in
+// sections of one size (which Readability alone would pick one of).
+const topics = ['clay', 'glaze', 'kiln', 'cooling', 'repair'];
+const magazine = page('The potter’s year', `<header><p>Craft Weekly</p></header><main><h1>The potter’s year</h1>${topics.map((t) => `<section class="s-${t}"><h2>On ${t}</h2>${para(t)}${para(`second ${t}`)}</section>`).join('\n')}
+<story-part></story-part><canvas id="heat" width="400" height="160"></canvas></main>${script(`customElements.define('story-part',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<p>The last firing of the year is the slowest one, and the one that every potter in the valley comes to watch together.</p>'}})`)}${DRAW('heat')}`);
+
+const G1 = '33333333-aaaa-4bbb-8ccc-000000000001', G2 = '33333333-aaaa-4bbb-8ccc-000000000002';
+exports.routes = {
+  'chatgpt.com': [
+    { match: new RegExp(`^/c/${G1}`), body: gptNow },
+    { match: new RegExp(`^/c/${G2}`), body: gptRenamed },
+    { match: new RegExp(`^/backend-api/conversation/(${G1}|${G2})$`), body: gptConversation('Disk split') },
+  ],
+  'claude.ai': [
+    { match: new RegExp(`^/chat/${CLAUDE}`), body: claudePage },
+    { match: new RegExp(`^/api/organizations/[\\w-]+/chat_conversations/${CLAUDE}$`), body: claudeConversation },
+  ],
+};
+exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
+const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['60 GiB', 'All checks are done', 'Copy'], once: [INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
+exports.cases = {
+  'chatgpt-now': { url: `https://chatgpt.com/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first'], absent: [...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
+  'chatgpt-renamed': { url: `https://chatgpt.com/c/${G2}`, turns: 2, ...GPT_TEXT, absent: [...GPT_TEXT.absent, 'Another chat'] },
+  'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'twenty-one kilometres'], imgs: 1 },
+  'other-chat': { url: 'https://sprout.example/', turns: 2, text: ['When do I plant the beans', 'After the last frost', 'Two weeks later', '100 GiB', '(1 to 12)'], absent: ['Regenerate', 'Pricing'], once: ['After the last frost', 'Linux side'], imgs: 2, ui: 1 },
+  dashboard: { url: 'https://solar.example/', turns: 0, text: ['18.4 kWh', 'Sold today', '180 GiB', '(1 to 12)', 'The east side is in shade'], absent: ['Sign out of monitor', 'Secret maintenance'], once: ['18.4 kWh', 'The east side is in shade'], imgs: 1, ui: 2 },
+  magazine: { url: 'https://craft.example/', turns: 0, text: [...topics.map((t) => `The ${t} chapter`), 'The last firing of the year'], once: ['The clay chapter', 'The last firing'], imgs: 1 },
+};
+// What's wrong with what the reader shows (nothing, with luck). text: its words; n: counts.
+exports.problems = (name, text, n) => {
+  const c = exports.cases[name];
+  if (!c) return [];
+  const t = text.replace(/\s+/g, ' '), has = (x) => t.split(x).length - 1;
+  return [
+    ...(c.text || []).filter((x) => !has(x)).map((x) => `missing: ${x}`),
+    ...(c.absent || []).filter(has).map((x) => `should not be there: ${x}`),
+    ...(c.once || []).filter((x) => has(x) !== 1).map((x) => `${has(x)} times: ${x}`),
+    ...((n.imgs || 0) < (c.imgs || 0) ? [`${n.imgs} of ${c.imgs} pictures`] : []),
+    ...((n.ui || 0) < (c.ui || 0) ? [`${n.ui} of ${c.ui} cards`] : []),
+  ];
+};

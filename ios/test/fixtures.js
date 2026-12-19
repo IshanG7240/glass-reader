@@ -513,3 +513,9 @@ exports.expectTurns = { chatgpt: QUESTIONS.length, claude: QUESTIONS.length, gem
 exports.expectHead = { 'chatgpt-share-api': 'Kyros — engineering brief' };
 // Text the reader should show (a widget as it first appears).
 exports.expectText = { 'chatgpt-share-api': ['20 seconds', 'Goals'] };
+
+// Pages where the screen and the source disagree, and sites the reader has no code for.
+const live = exports.live = require('./fixtures-live');
+for (const [h, routes] of Object.entries(live.routes)) exports.sites[h].routes.unshift(...routes);
+Object.assign(exports.sites, live.sites);
+for (const [name, c] of Object.entries(live.cases)) { exports.pages[name] = c.url; exports.expectTurns[name] = c.turns; }

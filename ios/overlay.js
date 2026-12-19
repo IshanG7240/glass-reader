@@ -114,7 +114,7 @@
     if (h === 'chatgpt.com' || h === 'chat.openai.com') return /\/(c|share)\/[\w-]{8,}/.test(p);
     if (h === 'claude.ai') return /\/(chat|share)\/[\w-]{8,}/.test(p);
     if (h === 'gemini.google.com') return /\/(app|gem\/[^/]+|share)\/[\w-]{6,}/.test(p) || !!document.querySelector('user-query');
-    return false;
+    return !EXTENSION; // a site you added to the userscript yourself (an @match line): all of it
   };
 
   // ---------- the tab on the right edge ----------
@@ -265,6 +265,9 @@
       onPicker: on('picker'), onFetching: on('fetching'), onFetchingOff: on('fetchingOff'),
       onToast: on('toast'), onInbox: on('inbox'),
       onStored: on('stored'),
+      onRefreshing: on('refreshing'),
+      // Read the page again, keeping your place.
+      refresh: () => capture({ quiet: true }),
       storageName: sharedStore?.name || 'this site’s storage in your browser',
       persist(k, v) {
         if (!sharedStore || !SHARED_KEYS.includes(k)) return;
@@ -276,9 +279,9 @@
     // Before the reader's own keys: C reads the conversation again (it may have grown);
     // the desktop's C (Claude Code sessions) has no meaning here.
     W.addEventListener('keydown', (e) => {
-      if (e.ctrlKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); e.stopImmediatePropagation(); return capture(); }
+      if (e.ctrlKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); e.stopImmediatePropagation(); return capture({ quiet: true }); }
       if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input, textarea, select')) return;
-      if (e.key === 'c' || e.key === 'C') { e.preventDefault(); e.stopImmediatePropagation(); capture(); }
+      if (e.key === 'c' || e.key === 'C') { e.preventDefault(); e.stopImmediatePropagation(); capture({ quiet: true }); }
     }, true);
 
     touch(D);
@@ -378,6 +381,7 @@
   }
   function close() {
     if (!frame) return;
+    clearInterval(writingT);
     frame.style.display = 'none';
     document.documentElement.style.overflow = '';
     refresh();
@@ -455,14 +459,19 @@
       ext = 'html';
       const meta = page.selection && !page.chat ? 'Selection' : [page.byline, page.site || page.chat].filter(Boolean).join(' · ');
       const src = page.url && !page.chat ? `<p><em>From <a href="${esc(page.url)}">${esc(page.url.replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, ''))}</a></em></p>` : '';
+      // The page's own heading, when it is the title again, isn't said twice.
+      const bare = (s) => s.replace(/<[^>]*>|&[#\w]+;/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+      const content = page.chat ? page.content : page.content.replace(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i, (m, t) => (bare(t) && bare(t) === bare(title) ? '' : m));
       body = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title></head><body><article>` +
-        `<h1>${esc(title)}</h1>${meta ? `<p><em>${esc(meta)}</em></p>` : ''}${page.content}${src}</article></body></html>`;
+        `<h1>${esc(title)}</h1>${meta ? `<p><em>${esc(meta)}</em></p>` : ''}${content}${src}</article></body></html>`;
     }
     // A chat: how it was read, at the very end. Helps tell what went wrong when something did.
     if (page.chat) {
       const d = page.dbg || {};
+      const c = d.check || {};
+      const checked = c.seen ? ` · ${c.seen} of ${c.of} answers were on the page to compare with${c.found ? `; ${c.found} part${c.found === 1 ? '' : 's'} taken from there` : ': nothing missing'}` : '';
       const how = typeof d.api === 'number' && page.kind === 'markdown'
-        ? `Read from ${d.shared ? 'the shared link' : `${page.chat}'s own API`}${d.images && d.images !== '0/0' ? ` · images ${d.images.replace('/', ' of ')}` : ''}`
+        ? `Read from ${d.shared ? 'the shared link' : `${page.chat}'s own API`}${d.images && d.images !== '0/0' ? ` · images ${d.images.replace('/', ' of ')}` : ''}${checked}${c.gaps ? ` · ${c.gaps} part${c.gaps === 1 ? '' : 's'} couldn’t be read (marked in the text)` : ''}`
         : `Read from the page${d.dom ? ` (${d.dom} messages)` : ''}${typeof d.api === 'string' ? `; the API answered “${d.api}”` : ''}`;
       if (ext === 'md') body += `\n\n---\n\n*${how}.*\n`;
       else if (ext === 'html') body = body.replace('</article>', `<hr><p><em>${esc(how)}.</em></p></article>`);
@@ -484,25 +493,45 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const slug = (s) => (s || 'conversation').replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'conversation';
 
-  async function capture() {
+  // An answer still being written when it was read: read again once it's finished.
+  const WRITING = '[data-testid="stop-button"], [data-is-streaming="true"], button[aria-label="Stop generating" i], button[aria-label="Stop response" i], button[aria-label="Stop streaming" i]';
+  let writingT = 0;
+  function watchWriting() {
+    clearInterval(writingT);
+    const at = location.href, until = Date.now() + 15 * 60e3;
+    let done = 0;
+    writingT = setInterval(() => {
+      if (!overlayOpen() || Date.now() > until || (location.href !== at && !isConversation())) return clearInterval(writingT);
+      done = document.querySelector(WRITING) ? 0 : done + 1;
+      if (done < 2 || busy) return; // twice in a row: it can pause between steps
+      clearInterval(writingT);
+      capture({ quiet: true, auto: true });
+    }, 1000);
+  }
+
+  // quiet: the document stays up while the page is read again, and keeps its place.
+  async function capture({ quiet = false, auto = false } = {}) {
     if (busy) return;
     busy = true;
-    emit('fetching');
+    quiet = quiet && !!W?.__gr?.st.doc;
+    emit(quiet ? 'refreshing' : 'fetching', true);
     try {
       const slow = new Promise((_, no) => setTimeout(() => no(new Error('The page took too long to answer. Try again in a moment.')), 30000));
       const read = EXTENSION ? readByExtension() : extract();
       const [page] = await Promise.race([Promise.all([read, loadFonts()]), slow]);
       if (page.error) throw new Error(page.error);
-      if (!EXTENSION && !page.chat && !page.selection) throw new Error('Open a ChatGPT, Claude or Gemini conversation first.');
+      if (!EXTENSION && !page.chat && !page.selection && /(^|\.)(chatgpt|openai|claude|google)\.(com|ai)$/.test(location.hostname)) throw new Error('Open a ChatGPT, Claude or Gemini conversation first.');
       const { name, body } = toDoc(page);
       // A "captures" path tells the reader a chat is one: open at the latest answer.
       // The address goes along for the reader's history (a chat is found again by it).
-      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href });
+      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
+      if (page.streaming) watchWriting();
     } catch (err) {
       emit('fetchingOff');
-      emit('error', err?.message || String(err));
+      if (!auto) emit('error', err?.message || String(err));
     } finally {
       busy = false;
+      emit('refreshing', false);
     }
   }
 })();

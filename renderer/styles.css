@@ -195,8 +195,8 @@ body[data-theme="lightsout"] {
   --grain: 0;
   --sel: rgba(168, 135, 95, 0.22);
 }
-body[data-theme="lightsout"] .doc figure img:not(.ink),
-body[data-theme="lightsout"] .chunk img:not(.ink) { filter: brightness(0.7); }
+body[data-theme="lightsout"] .doc figure :is(img, .pic):not(.ink),
+body[data-theme="lightsout"] .chunk :is(img, .pic):not(.ink) { filter: brightness(0.7); }
 
 /* ---------- colour themes ----------
    Solid pages in one hue each, three dark and three light. Text keeps at least ~10:1
@@ -434,10 +434,10 @@ body.indent .doc p + p { text-indent: 1.5em; }
 .doc hr { border: 0; text-align: center; margin: 1.6em 0; height: 1em; }
 .doc hr::after { content: "⁂"; color: var(--fg-faint); }
 .doc figure { margin: 0 0 1.2em; break-inside: avoid; }
-.doc figure img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 10px; }
-.doc figure img.ink, .chunk img.ink, .cine-card img.ink { border-radius: 0; }
+.doc figure :is(img, .pic) { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 10px; }
+.doc figure :is(img, .pic).ink, .chunk :is(img, .pic).ink, .cine-card :is(img, .pic).ink { border-radius: 0; }
 /* Line art cropped from PDFs (and inline SVGs) is dark ink on transparent; re-ink it for dark themes. */
-body.dark img.ink { filter: invert(0.9) hue-rotate(180deg); }
+body.dark :is(img, .pic).ink { filter: invert(0.9) hue-rotate(180deg); }
 .doc figcaption, .chunk figcaption, .cine-card figcaption {
   font: 400 0.78em/1.45 var(--ui); color: var(--fg-dim); text-align: center; margin: 0.7em auto 0; max-width: 46em; font-style: normal;
 }
@@ -477,7 +477,7 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .gr-ui a { color: var(--accent); }
 .gr-ui ul, .gr-ui ol { margin: 0; padding-left: 1.3em; }
 .gr-ui li + li { margin-top: 0.2em; }
-.gr-ui img { display: block; max-width: 100%; max-height: 50vh; border-radius: 10px; margin: 0 auto; }
+.gr-ui :is(img, .pic) { display: block; max-width: 100%; max-height: 50vh; border-radius: 10px; margin: 0 auto; }
 .gr-ui pre { font-family: var(--mono); font-size: 0.88em; white-space: pre-wrap; margin: 0; padding: 0.7em 0.9em; border-radius: 10px; background: color-mix(in srgb, var(--code-tint) 9%, var(--panel)); }
 .gr-ui blockquote { margin: 0; padding-left: 0.8em; border-left: 2px solid var(--panel-line); }
 .gr-ui [data-tone] { --tone: var(--fg); }
@@ -534,7 +534,7 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .gr-ui [data-ui="cell"][data-grow] { flex: 1 1 11em; }
 /* A logo or picture beside text: a small icon, the size the chat showed it. */
 .gr-ui [data-ui="cell"][data-size="thumb"] { flex: none; width: 2.6em; }
-.gr-ui [data-ui="cell"][data-size="thumb"] img { width: 2.6em; height: 2.6em; max-height: none; object-fit: cover; border-radius: 0.5em; margin: 0; }
+.gr-ui [data-ui="cell"][data-size="thumb"] :is(img, .pic) { width: 2.6em; height: 2.6em; max-height: none; object-fit: cover; border-radius: 0.5em; margin: 0; }
 .gr-ui [data-ui="row"]:has(> [data-size="thumb"]) > [data-ui="cell"]:not([data-size]) { flex: 1 1 0; }
 .gr-ui[data-ui="grid"], .gr-ui [data-ui="grid"] {
   display: grid; gap: var(--gap, 0.6em);
@@ -668,7 +668,7 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .chunk pre { font-family: var(--mono); font-size: 0.6em; line-height: 1.55; white-space: pre-wrap; background: color-mix(in srgb, var(--code-tint) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--code-tint) 22%, transparent); border-radius: 12px; padding: 1em 1.2em; margin: 0; }
 .chunk table { font-family: var(--ui); font-size: 0.6em; border-collapse: collapse; }
 .chunk th, .chunk td { padding: 0.4em 0.7em; border-bottom: 1px solid var(--panel-line); text-align: left; }
-.chunk img { max-width: 100%; max-height: 50vh; border-radius: 10px; display: block; margin: 0 auto; }
+.chunk :is(img, .pic) { max-width: 100%; max-height: 50vh; border-radius: 10px; display: block; margin: 0 auto; }
 .chunk code { font-family: var(--mono); font-size: 0.85em; }
 .chunk a { color: var(--accent); }
 
@@ -697,7 +697,7 @@ body.paused .karaoke .w { animation-play-state: paused; }
 .cine-card pre { font-family: var(--mono); font-size: 0.42em; line-height: 1.55; text-align: left; white-space: pre-wrap; background: color-mix(in srgb, var(--code-tint) 9%, var(--panel)); border: 1px solid color-mix(in srgb, var(--code-tint) 22%, transparent); border-radius: 14px; padding: 1.1em 1.3em; }
 .cine-card table { font-family: var(--ui); font-size: 0.4em; border-collapse: collapse; margin: 0 auto; }
 .cine-card th, .cine-card td { padding: 0.4em 0.8em; border-bottom: 1px solid var(--panel-line); text-align: left; }
-.cine-card img { max-width: 100%; max-height: 64vh; border-radius: 12px; }
+.cine-card :is(img, .pic) { max-width: 100%; max-height: 64vh; border-radius: 12px; }
 .cine-card .mk { color: var(--fg-dim); margin-right: 0.4em; }
 .reveal .w { opacity: 0; animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
 @keyframes rise { from { opacity: 0; transform: translateY(0.25em); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
@@ -1026,6 +1026,9 @@ body.hud-off #hud, body.no-doc #hud { opacity: 0; transform: translate(-50%, 14p
   transition: background 0.15s, color 0.15s;
 }
 #hud button:hover { background: var(--panel); color: var(--fg); }
+#hud button[hidden] { display: none; }
+#v-refresh.spin svg { animation: gr-spin 0.9s linear infinite; }
+@keyframes gr-spin { to { transform: rotate(360deg); } }
 #hud button small { font-size: 0.78em; }
 .doc-title { max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 0 10px 0 14px; color: var(--fg); }
 .seg { display: flex; background: var(--panel); border-radius: 999px; padding: 2px; }

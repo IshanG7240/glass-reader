@@ -985,6 +985,7 @@ const ACT = {
   theme: () => { if (!themeMenu.isOpen()) poke(); themeMenu.toggle(); },
   'wpm-': () => changeWpm(-10),
   'wpm+': () => changeWpm(10),
+  refresh: () => api?.refresh?.(),
   history: () => hist.toggle(),
   back: () => goBack(),
   forward: () => goForward(),
@@ -1050,6 +1051,7 @@ function setFetching(on) {
 
 // nav: 'back' / 'fwd' when moving through the documents already read (⌫, ⇧⌫).
 async function openFile(f, nav = null) {
+  if (f.update && st.doc && fileId(f) === fileId(st.file)) return updateFile(f);
   clearTimeout(fetchTimer);
   setLoading(true);
   try {
@@ -1063,6 +1065,39 @@ async function openFile(f, nav = null) {
   } finally {
     setLoading(false);
     document.body.classList.remove('fetching');
+  }
+}
+
+// The same page read again (Refresh, or an answer that has finished): nothing blanks, and
+// you stay where you were. Only someone already at the latest prompt is taken to a newer one.
+const sameText = (f) => new TextDecoder().decode(f.data).replace(/\bname="gr\w+"/g, '').replace(/\n---\n\n\*Read from [^\n]*\n$/, '');
+async function updateFile(f) {
+  try {
+    if (sameText(f) === sameText(st.file)) { if (!f.auto) toast(f.streaming ? 'Up to date so far · still being written' : 'Already up to date'); return; }
+    const doc = await parseDocument(f, () => {}, { resolveImage: imageResolver(f.path) });
+    if (doc.blocks.some((b) => b.type === 'diagram')) await renderDiagrams(doc);
+    if (!doc.blocks.length) throw new Error('No readable text found this time; keeping what was here.');
+    const turnsOf = (bs) => bs.flatMap((b, i) => (b.anchor?.startsWith('gr-turn') ? [i] : []));
+    const was = { blocks: st.doc.blocks, pos: st.pos, top: blockEl(st.pos)?.getBoundingClientRect().top, playing: st.playing,
+      checked: [...stage.querySelectorAll('.gr-ui input')].map((x) => x.checked) };
+    await loadDoc(doc, f, null, (bs) => {
+      const a = turnsOf(was.blocks), b = turnsOf(bs);
+      a.forEach((i, k) => { if (was.blocks[i].open && b[k] != null) bs[b[k]].open = true; }); // unfolded prompts stay so
+      if (b.length > a.length && a.length && was.pos >= a[a.length - 1]) return b[b.length - 1];
+      const id = (x) => `${x?.type}:${x?.text || x?.src || ''}`, mine = id(was.blocks[was.pos]);
+      if (id(bs[was.pos]) === mine) return was.pos;
+      const near = bs.flatMap((x, i) => (id(x) === mine ? [i] : [])).sort((x, y) => Math.abs(x - was.pos) - Math.abs(y - was.pos))[0];
+      return near ?? Math.min(was.pos, bs.length - 1);
+    });
+    const now = blockEl(st.pos)?.getBoundingClientRect().top;
+    if (mode.sc && was.top != null && now != null && st.doc.blocks[st.pos].text === was.blocks[was.pos].text) mode.sc.scrollTop += now - was.top;
+    [...stage.querySelectorAll('.gr-ui input')].forEach((x, i) => { if (was.checked[i]) x.checked = true; });
+    if (was.playing) play();
+    const more = turnsOf(st.doc.blocks).length - turnsOf(was.blocks).length;
+    toast(f.auto ? 'The answer is finished' : more > 0 ? `${more} new prompt${more > 1 ? 's' : ''} at the end` : f.streaming ? 'Updated · still being written' : 'Updated');
+  } catch (err) {
+    console.error(err);
+    if (!f.auto) toast(err.message || String(err), true);
   }
 }
 
@@ -1093,7 +1128,8 @@ function goForward() {
   openFile(st.fwd[st.fwd.length - 1], 'fwd');
 }
 
-async function loadDoc(doc, f, nav = null) {
+// place(blocks): where to open it, for a document read again (see updateFile).
+async function loadDoc(doc, f, nav = null, place = null) {
   pause();
   for (const u of st.doc?.urls || []) URL.revokeObjectURL(u);
   // Reading a chat again (it has grown) replaces it; anything else is a step, like a browser's.
@@ -1105,6 +1141,7 @@ async function loadDoc(doc, f, nav = null) {
   }
   st.file = f;
   tidyTurns(doc);
+  const at = place ? place(doc.blocks) : null;
   st.doc = doc;
   st.key =`${f.name}:${f.data.byteLength ?? f.data.length}`;
   buildDoc();
@@ -1121,6 +1158,7 @@ async function loadDoc(doc, f, nav = null) {
   const isChat = fromClaude || (/[\\/]glass-reader[\\/]captures[\\/]/.test(f.path || '') && doc.blocks.some((b) => b.anchor?.startsWith('gr-turn')));
   const lastTurn = isChat ? doc.blocks.findLastIndex((b) => b.anchor?.startsWith('gr-turn')) : -1;
   if (lastTurn >= 0) st.pos = lastTurn;
+  if (at != null) st.pos = clamp(at, 0, doc.blocks.length - 1);
   body.classList.remove('no-doc');
   $('#welcome').hidden = true;
   $('#help').hidden = true;
@@ -1132,7 +1170,10 @@ async function loadDoc(doc, f, nav = null) {
   await document.fonts.ready;
   setMode(S.mode);
   console.info(`opened "${doc.title}": ${doc.blocks.length} blocks, ${st.chunks.length} chunks, mode ${S.mode}, at block ${st.pos}, ${doc.blocks.filter((b) => b.type === 'table').length} tables, ${doc.blocks.filter((b) => b.type === 'img').length} images`);
-  if (isChat) {
+  if (place) { /* updateFile says what changed */ }
+  else if (f.gaps) toast(`${f.gaps} part${f.gaps > 1 ? 's' : ''} of this chat couldn’t be read · marked in the text`);
+  else if (f.streaming) toast('Still being written · this updates when it’s finished');
+  else if (isChat) {
     const n = doc.blocks.filter((b) => b.anchor?.startsWith('gr-turn')).length;
     const back = st.back.length && !nav;
     toast(n > 1 ? `Latest answer · ${n - 1} earlier above${back ? ' · Backspace goes back' : ''}`
@@ -1414,9 +1455,40 @@ addEventListener('mousemove', (e) => {
   else wake();
 }, { passive: true });
 
+// Some sites let their pages show no picture that comes as data (Claude's does), and the
+// reader is part of the page there. The same picture, painted instead of loaded: null when
+// it can't be. A drawing goes in its own root, with nothing in it that could run or load.
+async function paintPic(img) {
+  const m = /^data:(image\/[\w+.-]+)((?:;[\w=-]+)*?)(;base64)?,([\s\S]*)$/i.exec(img.src);
+  if (!m) return null;
+  const bytes = m[3] ? Uint8Array.from(atob(m[4]), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(m[4]));
+  let el;
+  if (/svg/i.test(m[1])) {
+    const svg = document.importNode(new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'image/svg+xml').documentElement, true);
+    if (svg.localName !== 'svg') return null;
+    svg.querySelectorAll('script, foreignObject, iframe, animate[attributeName*="href"], set[attributeName*="href"]').forEach((x) => x.remove());
+    for (const x of [svg, ...svg.querySelectorAll('*')]) for (const a of [...x.attributes]) if (/^on/i.test(a.name) || (/href$/i.test(a.name) && !/^(#|data:image\/(png|jpe?g|gif|webp))/i.test(a.value.trim()))) x.removeAttribute(a.name);
+    svg.style.cssText += ';display:block;max-width:100%;height:auto;margin:0 auto';
+    el = document.createElement('span');
+    el.attachShadow({ mode: 'open' }).append(svg);
+  } else {
+    const bmp = await createImageBitmap(new Blob([bytes], { type: m[1] }));
+    el = document.createElement('canvas');
+    el.width = bmp.width;
+    el.height = bmp.height;
+    el.getContext('2d').drawImage(bmp, 0, 0);
+  }
+  el.className = `pic ${img.className}`.trim();
+  el.style.cssText = img.style.cssText;
+  if (img.alt) { el.setAttribute('role', 'img'); el.setAttribute('aria-label', img.alt); }
+  return el;
+}
+
 // Image diagnostics (visible with GR_DEBUG=1).
-document.addEventListener('error', (e) => {
+document.addEventListener('error', async (e) => {
   if (e.target.tagName !== 'IMG') return;
+  const pic = e.target.src.startsWith('data:') ? await paintPic(e.target).catch(() => null) : null;
+  if (pic) { e.target.replaceWith(pic); return; }
   console.warn('image failed to load:', e.target.src.slice(0, 140));
   // A picture that won't load (an expired or blocked link): its caption stays, the broken box goes.
   if (e.target.closest('figure, .chunk, .cine-card')) e.target.style.display = 'none';
@@ -1497,6 +1569,8 @@ if (api) {
   api.onPicker((list) => { setFetching(false); showPicker(list); });
   api.onFetching?.(() => setFetching(true));
   api.onFetchingOff?.(() => setFetching(false));
+  if (api.refresh) $('#v-refresh').hidden = false;
+  api.onRefreshing?.((on) => $('#v-refresh').classList.toggle('spin', !!on));
   api.onToast?.((m) => toast(m));
   // Changed in another tab or site (the extension): take it over here too.
   api.onStored?.((k, v) => {
