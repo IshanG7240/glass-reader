@@ -92,7 +92,20 @@ const dashboard = page('Solar panel monitor', `<nav><a href="/">Start</a><a href
 // sections of one size (which Readability alone would pick one of).
 const topics = ['clay', 'glaze', 'kiln', 'cooling', 'repair'];
 const magazine = page('The potter’s year', `<header><p>Craft Weekly</p></header><main><h1>The potter’s year</h1>${topics.map((t) => `<section class="s-${t}"><h2>On ${t}</h2>${para(t)}${para(`second ${t}`)}</section>`).join('\n')}
-<story-part></story-part><canvas id="heat" width="400" height="160"></canvas></main>${script(`customElements.define('story-part',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<p>The last firing of the year is the slowest one, and the one that every potter in the valley comes to watch together.</p>'}})`)}${DRAW('heat')}`);
+<p>The heat needed is <math><mi>q</mi><mo>=</mo><mn>417</mn></math> for every pot in the kiln.</p><story-part></story-part><canvas id="heat" width="400" height="160"></canvas></main>${script(`customElements.define('story-part',class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<p>The last firing of the year is the slowest one, and the one that every potter in the valley comes to watch together.</p>'}})`)}${DRAW('heat')}${script("for (const m of document.querySelectorAll('math')) { const c = document.createElement('mjx-container'); c.append(document.createElement('mjx-lazy')); m.replaceWith(c); }")}`);
+
+// A discussion laid out with tables in tables, as old sites are: no <main>, no article.
+const SAID = ['anna', 'bo', 'cleo', 'dev', 'elif', 'finn', 'gus', 'hana', 'ivo', 'june', 'kai', 'lou'];
+const discussion = page('Cold frames', `<table width="100%"><tr><td><b>Allotment board</b></td></tr><tr><td><table class="comment-tree">
+${SAID.map((n, i) => `<tr class="comment"><td></td><td><table><tr><td><div><a href="/u/${n}">${n}</a> ${i + 1} May</div><div class="comment"><p>Frame number ${i + 1} is the one ${n} built from old windows, and it kept the seedlings alive through two weeks of frost without any heating.</p><p>The hinge is the weak part: ${n} would use brass the next time, because steel had rusted through by the second spring and the lid fell.</p><p>It stands against a south wall, which ${n} thinks matters more than the glass.</p></div></td></tr></table></td></tr>`).join('\n')}
+</table></td></tr></table>`);
+
+// A chart page with more text hidden (in closed panels) than shown.
+const explorer = page('Rain by year', `<main><div><h1>Rain by year</h1><p>Rain has become rarer in summer and heavier in autumn since the measurements began.</p>
+<svg width="640" height="300" viewBox="0 0 640 300"><path d="M10 250 L200 120 L400 180 L630 40" style="fill:none;stroke:rgb(55,138,221);stroke-width:3px"></path><text x="10" y="290">1900</text></svg>
+${['1900', '1950', '2000', '2050'].map((y) => `<div>In the years around ${y} the gauge on the hill was read by hand each morning at seven o'clock, by whoever was up, and the numbers were written in a ledger. Where a page is missing, the neighbouring stations were used, weighted by how far away they are and how high.</div>`).join('')}
+<div><svg viewBox="0 0 24 24" width="16" height="16"><path d="M0 24 L12 0 L24 24Z"></path></svg>Sources: hill station, 1900 to 2050</div></div>
+<article style="display:none">${['method', 'history', 'licence', 'glossary', 'update'].map((t) => para(`hidden ${t}`) + para(`closed ${t}`)).join('')}</article></main>`);
 
 const G1 = '33333333-aaaa-4bbb-8ccc-000000000001', G2 = '33333333-aaaa-4bbb-8ccc-000000000002';
 exports.routes = {
@@ -106,7 +119,7 @@ exports.routes = {
     { match: new RegExp(`^/api/organizations/[\\w-]+/chat_conversations/${CLAUDE}$`), body: claudeConversation },
   ],
 };
-exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
+exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine], ['board.example', discussion], ['rain.example', explorer]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
 const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['60 GiB', 'All checks are done', 'Copy'], once: [INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
 exports.cases = {
   'chatgpt-now': { url: `https://chatgpt.com/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first'], absent: [...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
@@ -114,7 +127,9 @@ exports.cases = {
   'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'twenty-one kilometres'], imgs: 1 },
   'other-chat': { url: 'https://sprout.example/', turns: 2, text: ['When do I plant the beans', 'After the last frost', 'Two weeks later', '100 GiB', '(1 to 12)'], absent: ['Regenerate', 'Pricing'], once: ['After the last frost', 'Linux side'], imgs: 2, ui: 1 },
   dashboard: { url: 'https://solar.example/', turns: 0, text: ['18.4 kWh', 'Sold today', '180 GiB', '(1 to 12)', 'The east side is in shade'], absent: ['Sign out of monitor', 'Secret maintenance'], once: ['18.4 kWh', 'The east side is in shade'], imgs: 1, ui: 2 },
-  magazine: { url: 'https://craft.example/', turns: 0, text: [...topics.map((t) => `The ${t} chapter`), 'The last firing of the year'], once: ['The clay chapter', 'The last firing'], imgs: 1 },
+  magazine: { url: 'https://craft.example/', turns: 0, text: [...topics.map((t) => `The ${t} chapter`), 'The last firing of the year'], once: ['The clay chapter', 'The last firing', '417'], imgs: 1 },
+  discussion: { url: 'https://board.example/', turns: 0, text: SAID.flatMap((n, i) => [`${n} ${i + 1} May`, `Frame number ${i + 1} is the one ${n}`]), once: ['Frame number 3 is', 'cleo would use brass'] },
+  explorer: { url: 'https://rain.example/', turns: 0, text: ['heavier in autumn', 'In the years around 1950', 'Sources: hill station'], absent: ['The hidden method'], once: ['In the years around 2000'], imgs: 1 },
 };
 // What's wrong with what the reader shows (nothing, with luck). text: its words; n: counts.
 exports.problems = (name, text, n) => {

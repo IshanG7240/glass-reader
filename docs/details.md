@@ -65,7 +65,7 @@ Test files: `samples/diagrams.md` (Mermaid, local image, inline SVG) and `sample
 
 ## Browser extension
 
-Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** reads the page again (a chat that has grown). It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
+Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** or the refresh button reads the page again (a chat that has grown) and keeps your place. It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
 
 **Permissions:** it asks only for `activeTab`, `scripting` and `storage`, so the install prompt shows no "read all your data" warning: it sees a page only when you click its button there.
 
@@ -73,14 +73,27 @@ Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+R**
 
 **Under the hood:** it is the same reader as the iPad userscript (`ios/overlay.js`, built with `extension: true`, which also carries the PDF, Word, EPUB and diagram libraries) with the page reading in `extension/browser/background.js`. Not on Firefox yet.
 
+### How a page is read
+
+The rule: what's on screen wins, and nothing goes missing without a word.
+
+1. **Chats.** ChatGPT's and Claude's own API gives every turn, also those not on the page. Each answer that is on the page is then compared with it. A control you moved, a chart drawn by code, or a kind of content the reader doesn't know is taken from the page. Answers are matched by the ids of their messages, whatever attribute holds them, then by the prompt; if the site has renamed its markup altogether, by the answer's own words. Other sites are read as a chat when they mark who wrote each message.
+2. **Everything else.** Readability picks out the article. What it picked is then compared with what can be seen: if most of the page is missing, or the names above the posts of a discussion are, the page is read whole, as it's drawn. So are pages that are mostly cards (a dashboard, a tool). Formulas the page hasn't drawn yet are taken from its source.
+3. **Parts of a page** (cards, rows, columns, captions) are recognised by how the browser lays them out, not by a site's names for them. Controls become what they're set to; canvases and drawings become pictures; web components are opened.
+
+What can't be read is marked in the text, for example an interactive part that runs in another site's frame. The last line of a chat says how many of its answers could be compared: only those on the page can be, and most sites keep just the part around where you've scrolled.
+
+The tests (`ios/test/fixtures-live.js`) include pages the reader has no code for: a ChatGPT with all its markup renamed, an unknown chat site, a dashboard, a magazine made of web components. When you fix something for one site, fix it in a way that works there as well.
+
 ## iPad and iPhone
 
 On iOS no app can read another app's screen, so Glass Reader works inside **Safari**, as a userscript run by the free **Userscripts** app (App Store). It doesn't need a Mac, Xcode or a developer account. On a ChatGPT, Claude or Gemini conversation, a small glass tab sits on the right edge (a blue-violet READ tab). Tap it (or press **Ctrl+Option+C** on a keyboard) and the **whole conversation** opens over the page at the latest answer, with earlier prompts and answers above it. It uses the same reader, layouts, maths, tables and code as the desktop app.
 
 - **Glass** shows the conversation behind the text, blurred. **T** or the theme button cycles through the others.
 - **Tap** to bring up the controls; **✕** (first on the bar) closes the reader. In Book, Focus and Cinema, swipe to turn pages. **Pinch** to make the text bigger or smaller (the page itself no longer zooms). The notes panel moves by its header and resizes from its edges or the corner mark.
-- **C** reads the conversation again (after new answers). With text selected, only the selection opens.
+- **C** or the refresh button reads the conversation again and keeps your place; an answer that was still being written is read again by itself once it's finished. With text selected, only the selection opens.
 - The capture is the browser extension's own code (`extract()` in `extension/browser/background.js`): ChatGPT and Claude are read from the API the page itself uses, with your sign-in; Gemini is read from the page, scrolling up first so older turns load. Nothing is sent anywhere; the reader runs in a frame of the same page.
+- Another site? Add a line `// @match https://the-site.example/*` at the top of the file, and the tab shows up there as well.
 - Using the ChatGPT, Claude or Gemini **app**? Conversations sync, so open the same chat in Safari (it's in the sidebar history) and tap the tab there.
 - Not on iOS: PDF, EPUB and Word files, Mermaid diagrams (shown as their source), and the Claude Code features. Those need the desktop app.
 

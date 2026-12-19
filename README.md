@@ -17,8 +17,11 @@ away. Just the text, in good type, with maths, tables, code and images intact.
 ## What it does
 
 - **Whole AI conversations** from ChatGPT, Claude and Gemini as one document: your prompts as headings, the answers in
-  full, opening at the latest answer. Formulas, images, canvases and artifacts come along.
-- **Any web page:** articles (just the article), GitHub READMEs, issues and diffs, Google Docs.
+  full, opening at the latest answer. Formulas, images, canvases, artifacts and interactive cards come along, as the
+  page shows them now. Other chat sites are recognised too, when they mark who wrote what.
+- **Any web page:** articles (just the article), GitHub READMEs, issues and diffs, Google Docs, and pages made of cards
+  and charts.
+- **Refresh** (**C**, or the button) reads the page again and keeps your place.
 - **Files:** PDF, EPUB, Word, Markdown, HTML, text.
 - **Claude Code sessions and Codex threads** (desktop): the whole session as one document instead of a scrolling terminal. On Windows, chats open in the **ChatGPT desktop app** too.
 - **Five layouts** (Column, Book, Focus, Cinema, Prompter) and **ten backgrounds**, from see-through glass to themes

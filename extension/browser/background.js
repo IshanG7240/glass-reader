@@ -154,7 +154,7 @@ async function extract() {
   const clean = (root) => {
     mathify(root);
     root.querySelectorAll('script, style, noscript, iframe, button, form, input, select, textarea, ' +
-      'svg.octicon, a.anchor, clipboard-copy, .zeroclipboard-container, [aria-hidden="true"]:not(img)').forEach((n) => n.remove());
+      'svg.octicon, .mw-editsection, a.anchor, clipboard-copy, .zeroclipboard-container, [aria-hidden="true"]:not(img)').forEach((n) => n.remove());
     root.querySelectorAll('img').forEach((img) => {
       let src = img.getAttribute('src') || '';
       if (!src || src.startsWith('data:')) {
@@ -1457,11 +1457,12 @@ async function extract() {
     else if (role === 'switch') v = el.checked || el.getAttribute('aria-checked') === 'true' ? 'on' : 'off';
     else if (tag === 'textarea' || /^(range|number|date|time|month|week|text|search)$/.test(el.type || '')) v = el.value;
     if (!v) return '';
+    const said = v && label.endsWith(v) ? label.slice(0, -v.length).replace(/[\s:]+$/, '') : label; // "Start: 1770", set to 1770
     if (role === 'slider' || el.type === 'range') {
       const lo = el.getAttribute('aria-valuemin') || el.min, hi = el.getAttribute('aria-valuemax') || el.max;
       if (lo && hi) v += ` (${lo} to ${hi})`;
     }
-    return role === 'tablist' ? `Showing: ${v}` : label ? `${label}: ${v}` : el.type === 'range' || role === 'slider' ? `Set to ${v}` : v;
+    return role === 'tablist' ? `Showing: ${v}` : said ? `${said}: ${v}` : el.type === 'range' || role === 'slider' ? `Set to ${v}` : v;
   };
   function gapNote(what) {
     const p = document.createElement('p'), em = document.createElement('em');
@@ -1478,6 +1479,7 @@ async function extract() {
   // seen before comes through as well.
   const LAID = /^(div|section|article|header|footer|aside|main|figure|fieldset|form|button)$/;
   const PROSE = '.markdown, .prose, .standard-markdown, message-content, [data-markdown-text-style]';
+  const undrawn = new Map(); // a formula not drawn yet → its source (below)
   const liveCopy = (el, ui = false, skip = '') => {
     const base = parseFloat(getComputedStyle(el).fontSize) || 16;
     // The wrappers around the whole of it are not a card.
@@ -1493,7 +1495,7 @@ async function extract() {
       const math = n.matches('.katex, .katex-display, math, mjx-container, .mwe-math-element, [data-math]');
       if (!math && (cs.display === 'none' || cs.visibility === 'hidden')) return null;
       if (!math && cs.position === 'absolute' && cs.width === '1px' && cs.height === '1px') return null; // for screen readers only
-      if (math || t === 'pre') return n.cloneNode(true);
+      if (math || t === 'pre') return (undrawn.get(n) || n).cloneNode(true);
       if (t === 'svg') {
         const [w, h] = sizeOf(n);
         const s = w >= 48 && h >= 32 && !n.closest('button') ? svgShot(n) : null;
@@ -1543,6 +1545,7 @@ async function extract() {
       if (box) for (const a of n.attributes) if (/^(class|id|data-(?!ui$|border$|justify$|align$|grow$)[\w-]+)$/.test(a.name)) c.setAttribute(a.name, a.value);
       if (box && parseFloat(cs.flexGrow) > 0) c.setAttribute('data-grow', '1'); // takes a share of its row (below)
       for (const k of kidsOf(n)) { const x = copy(k); if (x) c.append(x); }
+      if (!box && cs.display === 'block' && /^(span|label|a|b|i|em|strong)$/.test(t)) c.append(' '); // a line of its own there
       return box ? laidOut(n, c, cs) : c;
     };
     // Drawn as a box, a row or a grid? Never around code, a page's worth of prose, or a lone table.
@@ -2525,11 +2528,26 @@ async function extract() {
           }
         }
       } catch { /* private repo or rate-limited: fall through to the page */ }
+      // Several posts (an issue, a pull request, a discussion): who wrote each, and when.
+      const addPosts = (div, ps) => ps.forEach((n, i) => {
+        if (i) div.appendChild(document.createElement('hr'));
+        let box = n;
+        while (ps.length > 1 && box.parentElement && !ps.some((o) => o !== n && box.parentElement.contains(o))) box = box.parentElement;
+        const who = [...box.querySelectorAll('a[href]')].find((a) => !n.contains(a) && /^[\w-]+(\[bot\])?$/.test(a.textContent.trim()) && new URL(a.href, location.href).pathname.replace(/^\/(apps\/)?/, '').toLowerCase() === a.textContent.trim().replace(/\[bot\]$/, '').toLowerCase());
+        if (who) {
+          const p = document.createElement('p'), b = document.createElement('strong'), t = [...box.querySelectorAll('relative-time[datetime], time[datetime]')].find((x) => !n.contains(x));
+          b.textContent = who.textContent.trim();
+          p.append(b);
+          if (t) p.append(` · ${new Date(t.getAttribute('datetime')).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`);
+          div.appendChild(p);
+        }
+        div.appendChild(n.cloneNode(true));
+      });
       const postsHTML = () => {
         const ps = [...document.querySelectorAll('.markdown-body')].filter((n) => !n.parentElement.closest('.markdown-body') && n.textContent.trim());
         if (!ps.length) return '';
         const div = document.createElement('div');
-        ps.forEach((n, i) => { if (i) div.appendChild(document.createElement('hr')); div.appendChild(n.cloneNode(true)); });
+        addPosts(div, ps);
         return clean(div).innerHTML;
       };
       // Code changes: a PR's "Files changed" / "Changes" tab (all of it, one commit,
@@ -2558,7 +2576,7 @@ async function extract() {
       const posts = [...document.querySelectorAll('.markdown-body')].filter((n) => !n.parentElement.closest('.markdown-body') && n.textContent.trim());
       if (posts.length) {
         const div = document.createElement('div');
-        posts.forEach((n, i) => { if (i) div.appendChild(document.createElement('hr')); div.appendChild(n.cloneNode(true)); });
+        addPosts(div, posts);
         return { kind: 'html', title: title(), url: location.href, content: clean(div).innerHTML };
       }
     }
@@ -2585,25 +2603,69 @@ async function extract() {
   // 4. Articles, newsletters, blogs: Readability (Firefox Reader View's engine), given
   // the page as it's drawn: what sits in open shadow roots (web components) put in place,
   // charts on a canvas or styled by the page's CSS as pictures.
+  // Formulas MathJax draws only once you scroll to them stand empty until then. The page's
+  // own HTML still has them, in the same order.
+  const lazyMath = [...document.querySelectorAll('mjx-container')].filter((m) => !m.textContent.trim() && !m.querySelector('svg, math, annotation') && !m.getAttribute('data-latex'));
+  if (lazyMath.length) {
+    try {
+      const html = await Promise.race([fetch(location.href, { credentials: 'include' }).then((r) => (r.ok ? r.text() : '')), new Promise((_, no) => setTimeout(no, 5000))]);
+      const top = (d, sel) => [...d.querySelectorAll(sel)].filter((m) => !m.parentElement.closest(sel));
+      const was = top(new DOMParser().parseFromString(html, 'text/html'), 'math'), now = top(document, 'mjx-container, math');
+      if (was.length === now.length) now.forEach((m, i) => { if (lazyMath.includes(m)) undrawn.set(m, was[i]); });
+    } catch { /* as it stands */ }
+  }
+  const figures = []; // the page's large drawings, as pictures
+  // A table that only arranges the page (a table in a cell, or rows with one full cell)
+  // becomes what it is: one thing after another. Its class names go too: Readability
+  // leaves out anything called "comment", which in a discussion is everything.
+  const unTable = (root) => {
+    // Only when one table holds most of the page: boxes in an article stay as they are.
+    const top = [...root.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')), all = (root.body || root).textContent.length;
+    const page = top.find((t) => t.textContent.length > all * 0.5);
+    if (!page) return root;
+    for (const t of [...page.querySelectorAll('table')].reverse().concat(page)) {
+      const rows = [...t.rows].filter((r) => r.textContent.trim());
+      const full = (r) => [...r.cells].filter((c) => c.textContent.trim()).length;
+      const single = rows.filter((r) => full(r) < 2).length;
+      const layout = t.getAttribute('role') === 'presentation' || t.querySelector('[data-was-table]') ||
+        (!t.querySelector('th, caption, thead') && rows.some((r) => r.cells.length > 1 || r.querySelector('p, div')) && rows.length && single >= rows.length * 0.6);
+      if (!layout) continue;
+      const doc = t.ownerDocument, out = doc.createElement('div');
+      out.setAttribute('data-was-table', '1');
+      for (const r of rows) for (const c of r.cells) {
+        if (!c.textContent.trim() && !c.querySelector('img, svg')) continue;
+        const d = doc.createElement('div');
+        d.append(...c.childNodes);
+        out.append(d);
+      }
+      out.querySelectorAll('[class], [id]').forEach((x) => { if (!/language-/.test(x.getAttribute('class') || '')) x.removeAttribute('class'); x.removeAttribute('id'); });
+      t.replaceWith(out);
+    }
+    return root;
+  };
   const drawnPage = () => {
     const copy = document.cloneNode(true);
     const a = [...document.querySelectorAll('*')], b = [...copy.querySelectorAll('*')];
     if (a.length !== b.length) return copy;
     a.forEach((el, i) => {
       try {
-        if (el.shadowRoot) {
+        if (undrawn.has(el)) b[i].replaceWith(copy.importNode(undrawn.get(el), true));
+        else if (el.shadowRoot) {
           if (el.parentElement?.closest('nav, header, footer, aside')) return;
           const live = liveCopy(el);
           if (live.textContent.trim()) { const d = copy.createElement('div'); d.append(...live.childNodes); b[i].replaceWith(d); }
         } else if (el.localName === 'canvas' || (el.localName === 'svg' && !el.parentElement?.closest('svg'))) {
           const [w, h] = sizeOf(el);
+          if (el.localName === 'svg' && (w < 48 || h < 32)) { b[i].remove(); return; } // an icon
           if (w < 160 || h < 90 || el.closest('button, a, nav, header, footer')) return;
           const shot = el.localName === 'canvas' ? canvasShot(el) : svgShot(el);
-          if (shot) b[i].replaceWith(shot);
+          if (!shot) return;
+          b[i].replaceWith(shot);
+          if (w >= 320 && h >= 200 && !el.closest('aside')) figures.push(shot.cloneNode(true));
         }
       } catch { /* as it was */ }
     });
-    return copy;
+    return unTable(copy);
   };
   const mainOf = (d) => d.querySelector('main, [role="main"]') || d.querySelector('article') || d.body;
   const AROUND = 'nav, header, footer, aside, [role="navigation"], [role="banner"], [role="contentinfo"], [role="dialog"]';
@@ -2624,10 +2686,22 @@ async function extract() {
     const got = norm(art?.textContent), whole = document.querySelectorAll('main, [role="main"]').length === 1 ? document.querySelector('main, [role="main"]') : null;
     const ps = whole ? prose(whole) : [];
     const size = (xs) => xs.reduce((k, t) => k + t.length, 0);
-    const partial = size(ps) > 1200 && size(ps.filter((t) => hasText(t, got))) < size(ps) * 0.5;
-    if (!partial && !(whole && mostlyCards(size(ps))) && art?.content && (art.textContent || '').trim().length > 200) {
+    // Compared with what can be seen, line by line. Little of it there: Readability took
+    // one comment of a discussion, or a text the page keeps hidden. With no main part to
+    // go by, the menus count as well, so only a short pick out of a long page is doubted.
+    const seen = (mainOf(document).innerText || '').split('\n').map(norm).filter((t) => t.length > 3);
+    const lines = seen.filter((t) => t.length > 20);
+    const all = size(lines), there = size(lines.filter((t) => got.includes(t.slice(0, 40)) || got.includes(t.slice(-40))));
+    const partial = whole ? all > 1200 && there < all * 0.5 : all > 4000 && got.length < 3000 && there < all * 0.25;
+    // Holes: again and again a short line is gone and what follows it is kept. Those are
+    // the names above the posts of a discussion.
+    const kept = seen.map((t) => got.includes(t)), holes = seen.filter((t, i) => !kept[i] && t.length < 60 && kept[i + 1] && seen[i + 1].length > 40).length;
+    const holed = !whole && holes > 4 && holes > kept.filter(Boolean).length * 0.2;
+    if (!partial && !holed && !(whole && mostlyCards(size(ps))) && art?.content && (art.textContent || '').trim().length > 200) {
       const div = document.createElement('div');
       div.innerHTML = art.content;
+      // Readability left out every drawing, and the page has a large one: it's likely the point.
+      if (figures.length && !div.querySelector('svg, img[src^="data:image/png"]')) div.prepend(...figures.slice(0, 3));
       const text = art.textContent.trim().length;
       return { kind: 'html', title: art.title || title(), byline: art.byline || '', site: art.siteName || '', url: location.href, content: clean(div).innerHTML, text, dbg: chat ? { ...gptDbg, dom: 0 } : undefined };
     }
@@ -2639,9 +2713,9 @@ async function extract() {
   main.querySelectorAll(AROUND).forEach((n) => n.remove());
   clean(main);
   try {
-    const live = slim(clean(mathify(liveCopy(mainOf(document), true, AROUND))));
-    // Less than half of the words: the rest is hidden (a menu, or "read more"); keep it all.
-    if (norm(live.textContent).length >= norm(main.textContent).length * 0.5) { main = document.createElement('div'); main.append(live); }
+    const live = slim(clean(mathify(unTable(liveCopy(mainOf(document), true, AROUND)))));
+    // What can be seen came along (all but menus): that's the page.
+    if (norm(live.textContent).length >= Math.max(1, norm(mainOf(document).innerText).length * 0.4)) { main = document.createElement('div'); main.append(live); }
   } catch { /* as it was */ }
   const text = main.textContent.replace(/\s+/g, ' ').trim().length;
   return { kind: 'html', title: title(), url: location.href, content: main.innerHTML, text, weak: text < 400, dbg: chat ? { ...gptDbg, dom: 0 } : undefined };
