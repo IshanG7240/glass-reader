@@ -11,7 +11,7 @@
 const ROWS = [
   { label: 'See-through', themes: ['glass', 'clear', 'frost', 'studio'] },
   { label: 'For the room', scale: true, themes: ['daylight', 'paper', 'lamp', 'dusk', 'night', 'lightsout'] },
-  { label: 'Colour', themes: ['sand', 'mint', 'rose', 'ocean', 'forest', 'plum'] },
+  { label: 'Colour', themes: ['sand', 'mint', 'sky', 'rose', 'ocean', 'forest', 'plum'] },
 ];
 
 const escHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

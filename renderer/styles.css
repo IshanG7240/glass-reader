@@ -281,6 +281,22 @@ body[data-theme="mint"] {
   --grain: 0.05;
   --sel: rgba(29, 122, 78, 0.18);
 }
+body[data-theme="sky"] {
+  --fg: rgba(18, 42, 64, 0.93);
+  --fg-dim: rgba(18, 42, 64, 0.68);
+  --fg-faint: rgba(18, 42, 64, 0.3);
+  --fg-strong: #09233b;
+  --accent: #125e91;
+  --mark: #197aab;
+  --code-tint: #36539a;
+  --panel: rgba(18, 85, 136, 0.06);
+  --panel-line: rgba(18, 85, 136, 0.13);
+  --tint: none;
+  --body-bg: #e0f1fc;
+  --hud-bg: rgba(240, 249, 255, 0.9);
+  --grain: 0.05;
+  --sel: rgba(24, 127, 192, 0.18);
+}
 body[data-theme="rose"] {
   --fg: rgba(52, 28, 34, 0.93);
   --fg-dim: rgba(52, 28, 34, 0.68);
@@ -353,6 +369,7 @@ body[data-theme="forest"] #bg,
 body[data-theme="plum"] #bg,
 body[data-theme="sand"] #bg,
 body[data-theme="mint"] #bg,
+body[data-theme="sky"] #bg,
 body[data-theme="rose"] #bg { display: none; }
 
 #progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 5; }
@@ -871,6 +888,7 @@ body.fetching #stage, body.fetching #hud, body.fetching #welcome { visibility: h
 .tm-chip[data-t="plum"] { background: #1d1420; color: #f0a3c4; }
 .tm-chip[data-t="sand"] { background: #ece3d0; color: #155e5e; }
 .tm-chip[data-t="mint"] { background: #e3f0e8; color: #176640; }
+.tm-chip[data-t="sky"] { background: #e0f1fc; color: #125e91; }
 .tm-chip[data-t="rose"] { background: #f6e6e6; color: #a3324f; }
 @media (pointer: coarse) { .tm-chip { height: 48px; } }
 
