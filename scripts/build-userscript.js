@@ -139,6 +139,7 @@ async function overlay({ extension }) {
   const tpl = fs.readFileSync(R('ios', 'overlay.js'), 'utf8');
   const fill = {
     __GR_BODY__: JSON.stringify(bodyHTML()), __GR_CSS__: JSON.stringify(css), __GR_FONTS__: JSON.stringify(fonts),
+    __GR_FOLLOW_UP__: fs.readFileSync(R('ios', 'follow-up.js'), 'utf8'),
     __GR_EXTENSION__: String(!!extension), __GR_BUNDLE__: bundle,
     // The extension's background does the reading; the userscript reads in the page.
     __GR_EXTRACT__: extension ? '' : extractSource(), __GR_DIFF__: diffSource(),

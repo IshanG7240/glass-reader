@@ -21,6 +21,7 @@ away. Just the text, in good type, with maths, tables, code and images intact.
   page shows them now. Other chat sites are recognised too, when they mark who wrote what.
 - **Any web page:** articles (just the article), GitHub READMEs, issues and diffs, Google Docs, and pages made of cards
   and charts.
+- **Ask** in the browser reader opens a follow-up box for the current ChatGPT, Claude or Gemini conversation. Press Enter to send, Shift+Enter for a new line or Esc to keep your draft and close the box. Shared chats are read-only.
 - **Refresh** (**C**, or the button) reads the page again and keeps your place.
 - **Files:** PDF, EPUB, Word, Markdown, HTML, text.
 - **Claude Code sessions and Codex threads** (desktop): the whole session as one document instead of a scrolling terminal. On Windows, chats open in the **ChatGPT desktop app** too.

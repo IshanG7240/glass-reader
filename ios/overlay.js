@@ -210,6 +210,8 @@
   // ---------- the overlay frame ----------
 
 
+  __GR_FOLLOW_UP__
+
   function build() {
     frame = document.createElement('iframe');
     frame.setAttribute('aria-label', 'Glass Reader');
@@ -251,6 +253,7 @@
     const on = (name) => (cb) => { handlers[name] = cb; };
     W.reader = {
       inPage: true,
+      documentChanged: followUp(D),
       extension: EXTENSION,
       navigate: goRead,
       hide: close, quit: close, ready() {}, log() {},
@@ -336,7 +339,7 @@
       const t = e.changedTouches[0];
       const dx = t.clientX - x0, dy = t.clientY - y0;
       const mode = W.__gr?.S?.mode;
-      if (pinched || e.target.closest?.('#notes')) return;
+      if (pinched || e.target.closest?.('#notes, #follow-up')) return;
       if (e.touches.length || Date.now() - t0 > 700 || mode === 'column' || mode === 'prompter') return;
       if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) key(dx < 0 ? 'ArrowRight' : 'ArrowLeft');
       else if (mode !== 'book' && Math.abs(dy) > 50 && Math.abs(dy) > Math.abs(dx) * 1.5) key(dy < 0 ? 'ArrowDown' : 'ArrowUp');
@@ -496,21 +499,29 @@
   // An answer still being written when it was read: read again once it's finished.
   const WRITING = '[data-testid="stop-button"], [data-is-streaming="true"], button[aria-label="Stop generating" i], button[aria-label="Stop response" i], button[aria-label="Stop streaming" i]';
   let writingT = 0;
-  function watchWriting() {
+  function watchWriting(submitted = false) {
     clearInterval(writingT);
     const at = location.href, until = Date.now() + 15 * 60e3;
+    const follow = submitted;
     let done = 0;
     writingT = setInterval(() => {
-      if (!overlayOpen() || Date.now() > until || (location.href !== at && !isConversation())) return clearInterval(writingT);
+      if (!overlayOpen() || Date.now() > until || location.href !== at || W.__gr?.st.file?.url !== at) return clearInterval(writingT);
+      if (submitted && !busy) {
+        submitted = false;
+        if (document.querySelector(WRITING)) {
+          capture({ quiet: true, follow: true });
+          return;
+        }
+      }
       done = document.querySelector(WRITING) ? 0 : done + 1;
       if (done < 2 || busy) return; // twice in a row: it can pause between steps
       clearInterval(writingT);
-      capture({ quiet: true, auto: true });
+      capture({ quiet: true, auto: true, follow });
     }, 1000);
   }
 
   // quiet: the document stays up while the page is read again, and keeps its place.
-  async function capture({ quiet = false, auto = false } = {}) {
+  async function capture({ quiet = false, auto = false, follow = false } = {}) {
     if (busy) return;
     busy = true;
     quiet = quiet && !!W?.__gr?.st.doc;
@@ -524,7 +535,7 @@
       const { name, body } = toDoc(page);
       // A "captures" path tells the reader a chat is one: open at the latest answer.
       // The address goes along for the reader's history (a chat is found again by it).
-      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
+      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, chat: page.chat, follow, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
       if (page.streaming) watchWriting();
     } catch (err) {
       emit('fetchingOff');

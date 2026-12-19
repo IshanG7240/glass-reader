@@ -115,6 +115,76 @@ const evaluate = async (c, sessionId, expression) => {
   return r.result.value;
 };
 
+// A local mock of the host editor. Exercise trusted keyboard events in the
+// reader iframe and the actual refresh path without sending anything online.
+async function followUpTest(c, session, name) {
+  const run = (js) => evaluate(c, session, `(() => {
+    const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument;
+    const input = d.querySelector('#next-prompt'), ask = d.querySelector('#v-ask');
+    const editor = document.querySelector('#fixture-editor')?.querySelector('[contenteditable]');
+    ${js}
+  })()`);
+  const enter = () => c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, session);
+  if (name.includes('share')) {
+    if (!await run('return ask.hidden')) throw Error('shared conversation was writable');
+    return;
+  }
+  const gpt = name === 'chatgpt-now', gem = name === 'gemini';
+  await run(`
+    if (!ask || ask.hidden) throw Error('missing Ask button');
+    const form = document.createElement('form');
+    form.id = 'fixture-editor';
+    const field = document.createElement('div');
+    field.contentEditable = 'true';
+    if (${gpt}) field.id = 'prompt-textarea'; else field.className = 'ProseMirror';
+    field.textContent = 'existing draft';
+    const button = document.createElement('button');
+    button.type = 'button';
+    if (${gpt}) button.dataset.testid = 'send-button'; else button.setAttribute('aria-label','Send message');
+    button.disabled = true;
+    field.oninput = () => { button.disabled = false; };
+    if (${gem}) {
+      const wrapper = document.createElement('rich-textarea');
+      wrapper.append(field);
+      form.append(wrapper, button);
+    } else form.append(field,button);
+    document.body.append(form);
+    button.onclick = () => {
+      form.dataset.count = String(1 + Number(form.dataset.count || 0));
+      form.dataset.sent = field.innerText.trim();
+      field.textContent = '';
+      const user = document.createElement(${gem} ? 'user-query' : 'div'), answer = document.createElement(${gem} ? 'model-response' : 'div');
+      user.setAttribute(${gpt} ? 'data-user-message-bubble' : 'data-testid', 'user-message');
+      answer.setAttribute(${gpt} ? 'data-markdown-text-style' : 'data-is-streaming', ${gpt} ? 'assistant-message' : 'false');
+      user.textContent = form.dataset.sent;
+      answer.textContent = 'Here is the next answer from the offline test.';
+      document.querySelector('main').append(user, answer);
+    };
+    ask.click();
+    input.focus();
+  `);
+  const prompt = gem ? 'Another example, please.\nUse a table.' : 'Please continue with another example.';
+  await c.send('Input.insertText', { text: prompt }, session);
+  if (gpt) {
+    await enter();
+    if (!await run("return d.querySelector('#follow-up [role=status]').textContent.includes('finish')")) throw Error('sent while streaming');
+    await run("document.querySelector('[aria-label^=Stop]').remove()");
+  }
+  await enter();
+  if (!await run("return editor.textContent === 'existing draft' && d.querySelector('#follow-up [role=status]').textContent.includes('already')")) throw Error('draft protection failed');
+  await run("editor.textContent = ''; input.focus()");
+  if (gem) {
+    const point = await run("const b = d.querySelector('#send-prompt').getBoundingClientRect(); return {x:b.x+b.width/2,y:b.y+b.height/2}");
+    for (const type of ['mousePressed', 'mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 }, session);
+  } else await enter();
+  for (let i = 0; i < 50; i++) {
+    await sleep(200);
+    if (await run("return d.querySelector('.doc').textContent.includes('next answer from the offline test')")) break;
+  }
+  const result = await run("return [editor.closest('form').dataset.count, editor.closest('form').dataset.sent, input.value, d.querySelector('.doc').textContent.includes('next answer from the offline test'), d.querySelector('#follow-up [role=status]').textContent]");
+  if (result[0] !== '1' || result[1] !== prompt || result[2] || !result[3]) throw Error('follow-up failed ' + JSON.stringify(result));
+}
+
 const STATE = `(() => {
   const f = document.querySelector('iframe[aria-label="Glass Reader"]');
   const D = f?.contentDocument;
@@ -185,6 +255,7 @@ async function main() {
         state = await evaluate(c, s, STATE);
         const shot = await c.send('Page.captureScreenshot', { format: 'png' }, s);
         fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.data, 'base64'));
+        if (['chatgpt-now', 'claude-now', 'gemini', 'chatgpt-share'].includes(name)) await followUpTest(c, s, name);
         // The button again puts it away.
         await evaluate(c, bg, click);
         await sleep(800);

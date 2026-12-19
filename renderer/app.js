@@ -1083,7 +1083,7 @@ async function updateFile(f) {
     await loadDoc(doc, f, null, (bs) => {
       const a = turnsOf(was.blocks), b = turnsOf(bs);
       a.forEach((i, k) => { if (was.blocks[i].open && b[k] != null) bs[b[k]].open = true; }); // unfolded prompts stay so
-      if (b.length > a.length && a.length && was.pos >= a[a.length - 1]) return b[b.length - 1];
+      if (b.length > a.length && a.length && (f.follow || was.pos >= a[a.length - 1])) return b[b.length - 1];
       const id = (x) => `${x?.type}:${x?.text || x?.src || ''}`, mine = id(was.blocks[was.pos]);
       if (id(bs[was.pos]) === mine) return was.pos;
       const near = bs.flatMap((x, i) => (id(x) === mine ? [i] : [])).sort((x, y) => Math.abs(x - was.pos) - Math.abs(y - was.pos))[0];
@@ -1140,6 +1140,7 @@ async function loadDoc(doc, f, nav = null, place = null) {
     st.back = st.back.slice(-BACK_MAX);
   }
   st.file = f;
+  api?.documentChanged?.(f);
   tidyTurns(doc);
   const at = place ? place(doc.blocks) : null;
   st.doc = doc;
