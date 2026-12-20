@@ -56,6 +56,8 @@ const checksHtml = `<ul>${CHECKS.map((c) => `<li>${c}</li>`).join('')}</ul><div>
 
 // ChatGPT as its page is now; a third answer is being written, which its API doesn't have.
 // Small live results and controls can be the only evidence of the current view.
+// High-resolution source logos are displayed as tiny inline citations.
+const sourceLogo = '<img width="16" height="16" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2296%22 height=%2296%22%3E%3Ccircle cx=%2248%22 cy=%2248%22 r=%2248%22/%3E%3C/svg%3E">';
 const settings = `<div role="tablist"><button role="tab" aria-selected="false">Old</button><button role="tab" aria-selected="true">Revised</button></div>
 <button aria-pressed="true">Binary units</button><button aria-pressed="false">Decimal units</button>
 <div role="switch" aria-label="Backups" aria-checked="true"></div>
@@ -64,7 +66,8 @@ const gptNow = page('Disk split | ChatGPT', `<main><div data-app-action-timeline
 ${[[ASK1, `<p>${INTRO}</p>${card(7)}<p>${OUTRO}</p><p>Estimated remaining capacity after installation is 247 GB.</p><p>Keep a fifth of every disk empty.</p>`, 0], [ASK2, checksHtml + settings, 2]].map(([q, a, i]) => `<div data-virtualized-turn><div data-chatgpt-search-message-ids="${ids[i]}"><div data-user-message-bubble>${q}</div></div></div>
 <div data-virtualized-turn><div data-turn-activity-window>Thought about the disk for a while</div><div data-chatgpt-selection-message-id="${ids[i + 1]}"><div ${i ? 'class="new-layout"' : 'data-markdown-text-style="assistant-message"'}>${a}</div></div><button>Copy</button></div>`).join('\n')}
 <div data-virtualized-turn><div><div data-user-message-bubble>Which of the two goes first?</div></div></div>
-<div data-virtualized-turn><div><div data-markdown-text-style="assistant-message"><p>Windows goes first, because its installer overwrites the start-up entry.</p></div></div></div>
+<div data-virtualized-turn><div><div data-markdown-text-style="assistant-message"><p>Windows goes first, because its installer overwrites the start-up entry. <a href="https://paper.example/study"><span>${sourceLogo}</span>Research paper</a><span data-testid="web-citation-pill"><a href="https://archive.example/info">${sourceLogo}</a></span></p>
+<div style="display:flex;gap:8px;align-items:center">${sourceLogo}<div><a href="https://paper.example/code">Reference implementation</a><div>Code and examples</div></div></div></div></div></div>
 <button aria-label="Stop generating">■</button><div style="height:900px"></div></div></main>`);
 // The same chat after a redesign that renamed everything.
 const gptRenamed = page('Disk split, renamed | ChatGPT', `<nav><a href="/c/1">${ASK1}</a><a href="/c/2">Another chat</a></nav><main><div class="zq1">

@@ -1488,6 +1488,17 @@ async function extract() {
   const LAID = /^(div|section|article|header|footer|aside|main|figure|fieldset|form|button)$/;
   const PROSE = '.markdown, .prose, .standard-markdown, message-content, [data-markdown-text-style]';
   const undrawn = new Map(); // a formula not drawn yet → its source (below)
+  const citationChip = 'source-footnote, source-inline-chip, sources-carousel-inline, sources-carousel, [data-testid*="citation"], .citation-pill';
+  // Classify source logos before copying loses the on-page size. A 16px
+  // citation can use a file large enough to qualify as a standalone photo.
+  const citationIcon = (img) => {
+    if (chat !== GPT_DOM) return false;
+    if (img.closest(citationChip + ', [data-citation], [data-citation-id]')) return true;
+    if (!img.closest('p, sup, li, [data-state]') || img.closest('figure, [data-size="thumb"]')) return false;
+    if (img.closest('[class*="favicon" i]') || /(?:^|[/.?&_-])favicons?\b/i.test(img.currentSrc || img.src)) return true;
+    const [w, h] = sizeOf(img);
+    return w > 0 && h > 0 && Math.max(w, h) <= 24 && !!img.closest('a[href], sup, [aria-haspopup]');
+  };
   const liveCopy = (el, ui = false, skip = '') => {
     const base = parseFloat(getComputedStyle(el).fontSize) || 16;
     // The wrappers around the whole of it are not a card.
@@ -1528,6 +1539,7 @@ async function extract() {
       }
       if (t === 'img') {
         const [w, h] = sizeOf(n);
+        if (citationIcon(n)) return null;
         if (ui && Math.max(w, n.naturalWidth || 0) < 32 && Math.max(h, n.naturalHeight || 0) < 32) return null;
         const i = n.cloneNode(false);
         if (n.currentSrc) i.setAttribute('src', n.currentSrc);
@@ -1559,6 +1571,8 @@ async function extract() {
       if (box) for (const a of n.attributes) if (/^(class|id|data-(?!ui$|border$|justify$|align$|grow$)[\w-]+)$/.test(a.name)) c.setAttribute(a.name, a.value);
       if (box && parseFloat(cs.flexGrow) > 0) c.setAttribute('data-grow', '1'); // takes a share of its row (below)
       for (const k of kidsOf(n)) { const x = copy(k); if (x) c.append(x); }
+      if (t === 'a' && !c.textContent.trim() && !c.querySelector('img, svg') &&
+          [...n.querySelectorAll('img')].some(citationIcon)) c.textContent = host(n.href);
       if (!box && cs.display === 'block' && /^(span|label|a|b|i|em|strong)$/.test(t)) c.append(' '); // a line of its own there
       return box ? laidOut(n, c, cs) : c;
     };
@@ -1621,7 +1635,7 @@ async function extract() {
   };
   // Citation chips and footnote markers: a small link to the source, or nothing.
   const tidyCites = (b) => {
-    b.querySelectorAll('source-footnote, source-inline-chip, sources-carousel-inline, sources-carousel, [data-testid*="citation"], .citation-pill')
+    b.querySelectorAll(citationChip)
       .forEach((el) => {
         if (!b.contains(el)) return;
         const a = el.querySelector('a[href^="http"]') || el.closest('a[href^="http"]');
@@ -2161,6 +2175,7 @@ async function extract() {
         if (!el) return [];
         const seen = new Set();
         return [...el.querySelectorAll('img')].filter((img) => {
+          if (citationIcon(img)) return false;
           const src = img.currentSrc || img.getAttribute('src') || '';
           const r = img.getBoundingClientRect();
           if (!/^(https?:|blob:|data:image\/)/.test(src) || seen.has(src) || img.closest('[class*="avatar"], [class*="favicon"]')) return false;

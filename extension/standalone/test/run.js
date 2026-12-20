@@ -397,6 +397,18 @@ async function main() {
         const shot = await c.send('Page.captureScreenshot', { format: 'png' }, s);
         fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.data, 'base64'));
         if (['explorer','chatgpt-now','claude-now'].includes(name)) await pictureTest(c, s);
+        if (name === 'chatgpt-now') {
+          const valid = await evaluate(c, s, `(() => {
+            const doc = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument.querySelector('.doc');
+            const p = [...doc.querySelectorAll('p')].find(x => x.textContent.includes('Windows goes first'));
+            return p?.querySelector('a[href="https://paper.example/study"]')?.textContent === 'Research paper'
+              && p.querySelector('a[href="https://archive.example/info"]')?.textContent === 'archive.example'
+              && doc.querySelectorAll('img[src*="circle"]').length === 1
+              && !!doc.querySelector('.gr-ui img[src*="circle"]')
+              && !!doc.querySelector('a[href="https://paper.example/code"]');
+          })()`);
+          if (!valid) throw Error('Citation logo escaped into the reader or inline links were lost');
+        }
         if (name === 'live-experiment') await experimentTest(c, s);
         if (['chatgpt-now', 'claude-now', 'gemini', 'chatgpt-share'].includes(name)) await followUpTest(c, s, name);
         // The button again puts it away.
