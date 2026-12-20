@@ -65,7 +65,7 @@ Test files: `samples/diagrams.md` (Mermaid, local image, inline SVG) and `sample
 
 ## Browser extension
 
-Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+R**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** or the refresh button reads the page again (a chat that has grown) and keeps your place. It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
+Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+G**) and the page you're on opens in the reader, laid over it: articles and newsletters, GitHub READMEs, issues and pull requests (as a diff), Google Docs, and whole ChatGPT, Claude and Gemini conversations, opened at the latest answer. Click it again, or press Esc, to put it away; **C** or the refresh button reads the page again (a chat that has grown) and keeps your place. It opens files too (the folder button, or drop one on the reader): PDF, EPUB, Word, Markdown, HTML and text, with Mermaid diagrams drawn.
 
 **Permissions:** it asks only for `activeTab`, `scripting` and `storage`, so the install prompt shows no "read all your data" warning: it sees a page only when you click its button there.
 

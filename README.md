@@ -54,7 +54,7 @@ everywhere, files from your disk, and Claude Code sessions.
 4. Click **Load unpacked** and pick the unzipped folder.
 5. Pin it: click the puzzle-piece icon in the toolbar, then the pin next to Glass Reader.
 
-Now open any article or chat and click the Glass Reader button (or press **Alt+Shift+R**). Click it again, or press
+Now open any article or chat and click the Glass Reader button (or press **Alt+Shift+G**). Click it again, or press
 **Esc**, to close it.
 
 A page opens after installing, with a **Connect** button. Ignore it unless you also install the Windows or Linux app.

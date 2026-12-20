@@ -1,6 +1,6 @@
 // Glass Reader, the browser extension (Chrome, Edge, Brave and other Chromium browsers).
 //
-// By itself, it needs no desktop app: its toolbar button, or Alt+Shift+R, lays the reader
+// By itself, it needs no desktop app: its toolbar button, or Alt+Shift+G, lays the reader
 // over the page you're on, with that page in it. For that it asks for as little as it
 // can: "activeTab" (the tab you clicked it on, until you leave that page), "scripting"
 // (to run the reader there) and "storage" (your reader settings and notes, one copy for

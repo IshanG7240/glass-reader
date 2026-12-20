@@ -35,10 +35,10 @@ function manifest() {
     optional_permissions: ['nativeMessaging', 'webNavigation'], // for the desktop app, if you connect it
     optional_host_permissions: ['<all_urls>'],
     background: { service_worker: 'background.js' },
-    action: { default_title: 'Read this page in Glass Reader (Alt+Shift+R)', default_icon: icons },
+    action: { default_title: 'Read this page in Glass Reader (Alt+Shift+G)', default_icon: icons },
     icons,
     options_ui: { page: 'options.html', open_in_tab: true },
-    commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+R' }, description: 'Read this page in Glass Reader' } },
+    commands: { _execute_action: { suggested_key: { default: 'Alt+Shift+G' }, description: 'Read this page in Glass Reader' } },
     minimum_chrome_version: '110',
   };
 }
