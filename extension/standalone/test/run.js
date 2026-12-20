@@ -281,16 +281,19 @@ async function experimentTest(c, s) {
   };
   await inspect(['live','450','3']);
   await read(`window.staticPassage = d.querySelector('.doc p');
-    window.unchanged = cards[0].firstElementChild;
-    card.scrollIntoView({block:'center'});`);
+    window.unchanged = cards[0].firstElementChild;`);
   const click = async (label, index = 0) => {
     const point = await read(`
       const button = [...card.querySelectorAll('button')].filter((n) => (n.getAttribute('aria-label') || n.textContent).trim() === ${JSON.stringify(label)})[${index}];
       if (!button) throw Error('Missing control');
       button.scrollIntoView({block:'center',behavior:'instant'});
-      const b = button.getBoundingClientRect();
-      if (!button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))) throw Error('Control obscured');
-      return { x: b.x + b.width/2, y: b.y + b.height/2 };
+      // Let Chrome commit the scroll before dispatching viewport mouse events.
+      const frame = () => new Promise(resolve => d.defaultView.requestAnimationFrame(resolve));
+      return frame().then(frame).then(() => {
+        const b = button.getBoundingClientRect();
+        if (!button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))) throw Error('Control obscured');
+        return { x: b.x + b.width/2, y: b.y + b.height/2 };
+      });
     `);
     for (const type of ['mousePressed','mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, ...point, button:'left',clickCount:1 },s);
     await sleep(350);
