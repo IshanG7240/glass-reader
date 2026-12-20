@@ -37,10 +37,12 @@
     const status = panel.querySelector('[role=status]');
     const hint = 'Enter to send · Shift + Enter for a new line';
     let file, site, sending = false;
+    const stage = D.querySelector('#stage');
+    stage.tabIndex = -1;
     const toggle = (open) => {
       panel.hidden = !open;
       ask.setAttribute('aria-expanded', String(open));
-      if (open) input.focus(); else ask.focus({ preventScroll: true });
+      if (open) input.focus(); else stage.focus({ preventScroll: true });
     };
     ask.onclick = () => toggle(panel.hidden);
     panel.querySelector('header button').onclick = () => toggle(false);
@@ -161,9 +163,14 @@
       }
     }
     send.onclick = submit;
+    panel.onkeydown = (e) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggle(false);
+    };
     input.onkeydown = (e) => {
       if (e.isComposing) return;
-      if (e.key === 'Escape') { e.preventDefault(); toggle(false); }
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); submit(e); }
     };
     return (f) => {

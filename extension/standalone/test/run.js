@@ -179,6 +179,15 @@ async function followUpTest(c, session, name) {
   const prompt = gem ? 'Another example, please.\nUse a table.' : 'Please continue with another example.';
   await c.send('Input.insertText', { text: prompt }, session);
   if (gpt) {
+    const top = await run("return d.querySelector('.scroller').scrollTop");
+    for (const target of ['#next-prompt', '#send-prompt']) {
+      await run(`d.querySelector('${target}').focus()`);
+      await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, session);
+      if (!await run("return d.querySelector('#follow-up').hidden && d.activeElement === d.querySelector('#stage') && ask.getAttribute('aria-expanded') === 'false'")) throw Error('Escape did not return focus to reading');
+      if (await run("return d.querySelector('.scroller').scrollTop") !== top) throw Error('Escape moved the reading position');
+      await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '/', code: 'Slash', windowsVirtualKeyCode: 191 }, session);
+      if (await run("return d.activeElement === input && input.value") !== prompt) throw Error('Ask lost the draft');
+    }
     await enter();
     if (!await run("return d.querySelector('#follow-up [role=status]').textContent.includes('finish')")) throw Error('sent while streaming');
     await run("document.querySelector('[aria-label^=Stop]').remove()");
