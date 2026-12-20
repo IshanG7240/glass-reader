@@ -154,7 +154,7 @@ function blockHTML(b, i) {
 
 function imgHTML(b) {
   const style = b.width ? ` style="width:${b.width}px"` : '';
-  return `<img${b.ink ? ' class="ink"' : ''} src="${esc(b.src)}" alt="${esc(b.alt || '')}"${style}>`;
+  return `<img tabindex="0" aria-haspopup="dialog"${b.ink ? ' class="ink"' : ''} src="${esc(b.src)}" alt="${esc(b.alt || '')}"${style}>`;
 }
 function caption(b) {
   const a = b.alt || '';
@@ -166,7 +166,7 @@ function caption(b) {
   return text || link ? `<figcaption>${[text, link].filter(Boolean).join(' · ')}</figcaption>` : '';
 }
 function diagramHTML(b) {
-  if (b.svg) return b.svg;
+  if (b.svg) return b.svg.replace('<svg', '<svg tabindex="0" aria-haspopup="dialog"');
   return `<pre><code>${esc(b.text)}</code></pre>${b.error ? `<figcaption>Diagram could not be drawn: ${esc(b.error)}</figcaption>` : ''}`;
 }
 
@@ -785,7 +785,7 @@ const Focus = {
     this.last = null;
     this.track.addEventListener('click', (e) => {
       const c = e.target.closest('.chunk');
-      if (c && !e.target.closest('a, label, input') && +c.dataset.c !== st.chunk) jumpChunk(+c.dataset.c);
+      if (c && !e.target.closest('a, label, input, img, .pic, svg[aria-haspopup=dialog]') && +c.dataset.c !== st.chunk) jumpChunk(+c.dataset.c);
     });
   },
   chunkDiv(c, i, d) {
@@ -1435,6 +1435,11 @@ function pickerKey(e) {
 // keys that work with no document, then the document's own.
 const BIND = bindings(PLATFORM);
 addEventListener('keydown', (e) => {
+  if (viewer.open) {
+    if (e.key === 'Escape') { e.preventDefault(); viewer.close(); }
+    if (['+', '=', '-'].includes(e.key)) zoomPicture(e.key !== '-');
+    return;
+  }
   if (e.target.closest?.('input, textarea, select')) return;
   const k = e.key;
   const lower = k.length === 1 ? k.toLowerCase() : k;
@@ -1494,12 +1499,60 @@ stage.addEventListener('wheel', (e) => {
   }
 }, { passive: false });
 
+// Keep the inline preview mounted so opening a diagram never repaginates the book.
+const viewer = document.createElement('dialog');
+viewer.id = 'image-viewer';
+viewer.setAttribute('aria-label', 'Image viewer');
+viewer.innerHTML = '<div><button type="button" aria-pressed="false">Zoom in</button><button type="button">Close</button></div><section></section>';
+document.body.append(viewer);
+const [zoomImage, closeImage] = viewer.querySelectorAll('button');
+const imagePane = viewer.querySelector('section');
+function zoomPicture(on) {
+  zoomImage.setAttribute('aria-pressed', String(on));
+  zoomImage.textContent = on ? 'Fit to window' : 'Zoom in';
+  imagePane.classList.toggle('zoomed', on);
+  imagePane.scrollLeft = (imagePane.scrollWidth - imagePane.clientWidth) / 2;
+  imagePane.scrollTop = (imagePane.scrollHeight - imagePane.clientHeight) / 2;
+}
+zoomImage.onclick = () => zoomPicture(!imagePane.classList.contains('zoomed'));
+closeImage.onclick = () => viewer.close();
+viewer.onclick = (e) => {
+  if (e.target === viewer) viewer.close();
+  else if (imagePane.contains(e.target)) zoomImage.click();
+};
+viewer.onclose = () => { if (!viewer.open) imagePane.replaceChildren(); };
+function viewPicture(target) {
+  const source = target.closest('img, .pic, svg[aria-haspopup="dialog"]');
+  if (!source || source.closest('a,label,button,[data-widget="live"]')) return false;
+  pause();
+  const copy = source.cloneNode(true);
+  copy.removeAttribute('tabindex');
+  copy.removeAttribute('aria-haspopup');
+  if (source.localName === 'canvas') copy.getContext('2d').drawImage(source, 0, 0);
+  if (source.shadowRoot) {
+    const drawing = source.shadowRoot.querySelector('svg').cloneNode(true);
+    drawing.style.cssText += ';width:100%;height:100%;max-height:none';
+    copy.attachShadow({mode:'open'}).append(drawing);
+  }
+  imagePane.replaceChildren(copy);
+  viewer.showModal();
+  zoomPicture(false);
+  return true;
+}
+stage.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && viewPicture(e.target)) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+});
+
 stage.addEventListener('click', (e) => {
   const more = e.target.closest('.pq-more');
   if (more) { togglePrompt(more); return; }
   const a = e.target.closest('a[href]');
   if (a) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); return; }
   if (getSelection().toString()) return;
+  if (viewPicture(e.target)) return;
   if (e.target.closest('[data-widget], .gr-ui label, .gr-ui input')) return; // answering a quiz, not turning the page
   mode?.click?.(e);
 });
@@ -1534,7 +1587,7 @@ async function paintPic(img) {
     if (svg.localName !== 'svg') return null;
     svg.querySelectorAll('script, foreignObject, iframe, animate[attributeName*="href"], set[attributeName*="href"]').forEach((x) => x.remove());
     for (const x of [svg, ...svg.querySelectorAll('*')]) for (const a of [...x.attributes]) if (/^on/i.test(a.name) || (/href$/i.test(a.name) && !/^(#|data:image\/(png|jpe?g|gif|webp))/i.test(a.value.trim()))) x.removeAttribute(a.name);
-    svg.style.cssText += ';display:block;max-width:100%;height:auto;margin:0 auto';
+    svg.style.cssText += ';display:block;max-width:100%;height:auto;max-height:var(--preview-height,none);margin:0 auto';
     el = document.createElement('span');
     el.attachShadow({ mode: 'open' }).append(svg);
   } else {
@@ -1546,6 +1599,8 @@ async function paintPic(img) {
   }
   el.className = `pic ${img.className}`.trim();
   el.style.cssText = img.style.cssText;
+  el.tabIndex = 0;
+  el.setAttribute('aria-haspopup', 'dialog');
   if (img.alt) { el.setAttribute('role', 'img'); el.setAttribute('aria-label', img.alt); }
   return el;
 }

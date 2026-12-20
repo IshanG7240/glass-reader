@@ -286,6 +286,7 @@
     // Before the reader's own keys: C reads the conversation again (it may have grown);
     // the desktop's C (Claude Code sessions) has no meaning here.
     W.addEventListener('keydown', (e) => {
+      if (D.querySelector('#image-viewer[open]')) return;
       if (e.ctrlKey && e.altKey && e.code === 'KeyC') { e.preventDefault(); e.stopImmediatePropagation(); return capture({ quiet: true }); }
       if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input, textarea, select')) return;
       if (e.key === 'c' || e.key === 'C') { e.preventDefault(); e.stopImmediatePropagation(); capture({ quiet: true }); }
@@ -389,6 +390,7 @@
   function close() {
     if (!frame) return;
     clearInterval(writingT);
+    W.document.querySelector('#image-viewer[open]')?.close();
     widgets?.stop();
     frame.style.display = 'none';
     document.documentElement.style.overflow = '';

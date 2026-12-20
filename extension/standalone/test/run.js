@@ -232,6 +232,35 @@ async function followUpTest(c, session, name) {
 
 // Use trusted pointer events. Only the simulated website knows how to
 // calculate these results. Every interaction replaces the site's entire card.
+async function pictureTest(c, s) {
+  const read = (code) => evaluate(c, s, `(() => {
+    const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument;
+    const pane = d.querySelector('#image-viewer');
+    const picture = d.querySelector('#stage .gr-ui :is(img,.pic)') || d.querySelector('#stage :is(img,.pic)');
+    const scroll = d.querySelector('#stage .scroller');
+    ${code}
+  })()`);
+  await read(`picture.style.width = '1600px';`);
+  await sleep(250);
+  const before = await read(`
+    picture.scrollIntoView({block:'center',behavior:'instant'});
+    const rect = picture.getBoundingClientRect();
+    if (!rect.width || rect.width > 621 || rect.height > 294) throw Error('Oversized or empty preview ' + rect.width + 'x' + rect.height);
+    const position = scroll.scrollTop;
+    picture.click();
+    if (!pane.open || !pane.querySelector('section > *')) throw Error('Image viewer did not open');
+    const box = pane.querySelector('section');
+    if (box.firstElementChild.clientWidth <= rect.width) throw Error('No enlargement');
+    pane.querySelector('button').click();
+    if (box.scrollWidth <= box.clientWidth) throw Error('No zoom');
+    return position;
+  `);
+  await c.send('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 },s);
+  await sleep(180);
+  const after = await read(`return { open: pane.open, content: !!pane.querySelector('section > *'), top: scroll.scrollTop, hidden: d.defaultView.frameElement.style.display === 'none' };`);
+  if (after.open || after.content || after.hidden || after.top !== before) throw Error('Viewer did not restore reading position ' + JSON.stringify({before,after}));
+}
+
 async function experimentTest(c, s) {
   const read = (code) => evaluate(c, s, `(() => {
     const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument;
@@ -360,6 +389,7 @@ async function main() {
         state = await evaluate(c, s, STATE);
         const shot = await c.send('Page.captureScreenshot', { format: 'png' }, s);
         fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.data, 'base64'));
+        if (['explorer','chatgpt-now','claude-now'].includes(name)) await pictureTest(c, s);
         if (name === 'live-experiment') await experimentTest(c, s);
         if (['chatgpt-now', 'claude-now', 'gemini', 'chatgpt-share'].includes(name)) await followUpTest(c, s, name);
         // The button again puts it away.
