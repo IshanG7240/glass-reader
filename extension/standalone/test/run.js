@@ -274,17 +274,18 @@ async function experimentTest(c, s) {
     if (!await read(`return cards.every((n) => {
       const labels = [...n.querySelectorAll('button[data-kind=checkbox]')].map(b => b.textContent.trim());
       const models = n.textContent.split('Models')[1].split('Benchmark tasks')[0];
+      const reps = n.textContent.split('Repetitions per task')[1].split('Custom repetitions')[0];
       return labels.length === 4 && labels.every(x => x && n.textContent.split(x).length === 2)
-        && models.replace(/\\s+/g,'') === '12';
+        && models.replace(/\\s+/g,'') === '1234' && reps.replace(/\\s+/g,'') === '135';
     })`)) throw Error('Missing or repeated live choice label');
   };
   await inspect(['live','450','3']);
   await read(`window.staticPassage = d.querySelector('.doc p');
     window.unchanged = cards[0].firstElementChild;
     card.scrollIntoView({block:'center'});`);
-  const click = async (label) => {
+  const click = async (label, index = 0) => {
     const point = await read(`
-      const button = [...card.querySelectorAll('button')].find((n) => (n.getAttribute('aria-label') || n.textContent).trim() === ${JSON.stringify(label)});
+      const button = [...card.querySelectorAll('button')].filter((n) => (n.getAttribute('aria-label') || n.textContent).trim() === ${JSON.stringify(label)})[${index}];
       if (!button) throw Error('Missing control');
       button.scrollIntoView({block:'center',behavior:'instant'});
       const b = button.getBoundingClientRect();
@@ -296,6 +297,12 @@ async function experimentTest(c, s) {
   };
   await click('Dynamic discovery');
   await inspect(['live','600','4']);
+  await click('4');
+  await inspect(['live','2400','16']);
+  await click('5');
+  await inspect(['live','4000','16']);
+  await click('1');
+  await click('3', 1);
   await click('100');
   await inspect(['live','1200','4']);
   await click('2');

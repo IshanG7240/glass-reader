@@ -137,17 +137,27 @@
         if (el.textContent.trim() || el.childElementCount || tag === 'hr') parent.append(el);
       };
       for (const child of source.childNodes) copy(child, fragment);
-      // An icon control can supply its name via ARIA and repeat it in a
-      // sibling caption. Keep the clickable copy, including after a remount.
-      const caption = (node) => node.textContent.trim().replace(/\s+/g, ' ');
+      // A radio icon can sit several wrappers below its visible label. Walk
+      // through single-control wrappers, stopping at the first real sibling.
+      const caption = (node) => node.textContent.replace(/[\u200b\ufeff]/g, '').trim().replace(/\s+/g, ' ');
+      const boundary = 'button,input,output,hr,.lw-current,.lw-inert';
+      function adjacent(node, direction) {
+        for (let peer = node[direction]; peer; peer = peer[direction]) {
+          if (peer.matches?.(boundary) || peer.querySelector?.(boundary) || caption(peer)) return peer;
+        }
+        return null;
+      }
       for (const button of fragment.querySelectorAll('button[data-kind]:not([data-kind=choice])')) {
         const name = caption(button);
         if (!name) continue;
-        let peer = button.nextSibling;
-        while (peer?.nodeType === 3 && !caption(peer)) peer = peer.nextSibling;
-        if (!peer || caption(peer) !== name) continue;
-        if (peer.nodeType === 3 || (peer.matches('span:not(.lw-inert),div') &&
-            !peer.querySelector('button,input,output,.lw-inert,hr'))) peer.remove();
+        for (let node = button; node !== fragment; node = node.parentNode) {
+          const next = adjacent(node, 'nextSibling');
+          if (next) {
+            if (caption(next) === name && !next.matches?.(boundary) && !next.querySelector?.(boundary)) next.remove();
+            break;
+          }
+          if (adjacent(node, 'previousSibling')) break;
+        }
       }
       // Flex columns would stretch each radio/segment to an entire row.
       // Group consecutive peers without moving the section headings.

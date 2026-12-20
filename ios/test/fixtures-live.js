@@ -157,6 +157,20 @@ for (const i of [0,2]) {
       b.onclick=()=>{selected[j]=!selected[j];render();};
     });
     add('div','Models');
+    function radio(group,n,value,select) {
+      const label=document.createElement('label');
+      label.style.display='flex';
+      const b=document.createElement('button');
+      b.setAttribute('role','radio'); b.setAttribute('aria-label',n);
+      b.setAttribute('aria-checked',value===n);
+      b.onclick=()=>select(n);
+      const wrap=document.createElement('span');
+      wrap.append(b,document.createElement('span'));
+      const caption=document.createElement(n===3?'strong':'span');
+      caption.textContent=n;
+      label.append(wrap,caption);
+      group.append(label);
+    }
     for (const n of [1,2]) {
       if (n===1) {
         const b=add('button',''); b.setAttribute('aria-label','1');
@@ -169,12 +183,17 @@ for (const i of [0,2]) {
       b.type='radio'; b.name='models'+i; b.checked=models===n; label.prepend(b);
       b.onchange=()=>{models=n;render();};
     }
+    const extra=add('div',''); extra.style.display='flex';
+    for(const n of [3,4]) radio(extra,n,models,v=>{models=v;render();});
     add('div','Benchmark tasks');
     for(const n of [20,50,100,200]) {
       const b=add('button',String(n)); b.setAttribute('aria-pressed',tasks===n);
       b.onclick=()=>{tasks=n;render();};
     }
     add('div','Repetitions per task');
+    const reps=add('div',''); reps.style.display='flex';
+    for(const n of [1,3,5]) radio(reps,n,repetitions,v=>{repetitions=v;render();});
+    add('div','Custom repetitions');
     const range=add('input',''); range.type='range'; range.min=1; range.max=5; range.value=repetitions;
     range.oninput=()=>{repetitions=Number(range.value);render();};
     const configs = selected.filter(Boolean).length * models;
