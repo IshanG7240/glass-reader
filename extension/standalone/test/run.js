@@ -242,6 +242,12 @@ async function experimentTest(c, s) {
   const inspect = async (expected) => {
     const result = await read(`return cards.map((n) => [n.dataset.widget, ...[...n.querySelectorAll('output')].map((x) => x.textContent)]);`);
     if (JSON.stringify(result) !== JSON.stringify([['live','450','3'],expected])) throw Error('unexpected widget state ' + JSON.stringify(result));
+    if (!await read(`return cards.every((n) => {
+      const labels = [...n.querySelectorAll('button[data-kind=checkbox]')].map(b => b.textContent.trim());
+      const models = n.textContent.split('Models')[1].split('Benchmark tasks')[0];
+      return labels.length === 4 && labels.every(x => x && n.textContent.split(x).length === 2)
+        && models.replace(/\\s+/g,'') === '12';
+    })`)) throw Error('Missing or repeated live choice label');
   };
   await inspect(['live','450','3']);
   await read(`window.staticPassage = d.querySelector('.doc p');
@@ -251,7 +257,9 @@ async function experimentTest(c, s) {
     const point = await read(`
       const button = [...card.querySelectorAll('button')].find((n) => (n.getAttribute('aria-label') || n.textContent).trim() === ${JSON.stringify(label)});
       if (!button) throw Error('Missing control');
+      button.scrollIntoView({block:'center',behavior:'instant'});
       const b = button.getBoundingClientRect();
+      if (!button.contains(d.elementFromPoint(b.x+b.width/2,b.y+b.height/2))) throw Error('Control obscured');
       return { x: b.x + b.width/2, y: b.y + b.height/2 };
     `);
     for (const type of ['mousePressed','mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, ...point, button:'left',clickCount:1 },s);

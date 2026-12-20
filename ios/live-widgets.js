@@ -137,6 +137,18 @@
         if (el.textContent.trim() || el.childElementCount || tag === 'hr') parent.append(el);
       };
       for (const child of source.childNodes) copy(child, fragment);
+      // An icon control can supply its name via ARIA and repeat it in a
+      // sibling caption. Keep the clickable copy, including after a remount.
+      const caption = (node) => node.textContent.trim().replace(/\s+/g, ' ');
+      for (const button of fragment.querySelectorAll('button[data-kind]:not([data-kind=choice])')) {
+        const name = caption(button);
+        if (!name) continue;
+        let peer = button.nextSibling;
+        while (peer?.nodeType === 3 && !caption(peer)) peer = peer.nextSibling;
+        if (!peer || caption(peer) !== name) continue;
+        if (peer.nodeType === 3 || (peer.matches('span:not(.lw-inert),div') &&
+            !peer.querySelector('button,input,output,.lw-inert,hr'))) peer.remove();
+      }
       // Flex columns would stretch each radio/segment to an entire row.
       // Group consecutive peers without moving the section headings.
       for (const container of [fragment, ...fragment.querySelectorAll('div')]) {

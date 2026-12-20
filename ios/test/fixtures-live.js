@@ -148,10 +148,23 @@ for (const i of [0,2]) {
     add('h3','Experimental design explorer'); add('div','Harness variants');
     ${JSON.stringify(variants)}.forEach((x,j) => {
       const b=add('button',x); b.setAttribute('role','checkbox'); b.setAttribute('aria-checked',selected[j]);
+      if (j === 0 || j === 3) {
+        b.textContent=''; b.setAttribute('aria-label',x);
+        const row=add('div',''); row.style.display='flex';
+        const caption=document.createElement('span'); caption.textContent=x;
+        row.append(b, ' ', caption);
+      }
       b.onclick=()=>{selected[j]=!selected[j];render();};
     });
     add('div','Models');
     for (const n of [1,2]) {
+      if (n===1) {
+        const b=add('button',''); b.setAttribute('aria-label','1');
+        b.setAttribute('role','radio'); b.setAttribute('aria-checked',models===n);
+        b.onclick=()=>{models=n;render();};
+        root.append(' 1 ');
+        continue;
+      }
       const label = add('label', String(n)), b = document.createElement('input');
       b.type='radio'; b.name='models'+i; b.checked=models===n; label.prepend(b);
       b.onchange=()=>{models=n;render();};
