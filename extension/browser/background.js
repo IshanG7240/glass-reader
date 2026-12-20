@@ -854,7 +854,7 @@ async function extract() {
     if (PICTURE.test(n.name)) return pictures(`${n.attrs} ${n.kids.map((k) => (k.t === 'text' ? k.v : '')).join('')}`, ctx, n.raw);
     if (lo === 'writingblock') { const t = writingMd(n.kids.map(rawText).join('')); return t ? div('writing', t) : ''; }
     if (CHART.test(n.name)) return para(chartMd(n));
-    if (CONTROL.test(lo)) return para(controlMd(n));
+    if (CONTROL.test(lo)) return para('<span data-control="1">' + controlMd(n) + '</span>');
     if (DROP.test(lo) && lo !== 'icon' && !(lo === 'button' && /^https?:/.test(a.href || ''))) return '';
     return para(uiInline(n));
   };
@@ -1537,6 +1537,7 @@ async function extract() {
         const role = n.getAttribute('role') || '';
         if ((t === 'input' && /^(radio|checkbox)$/.test(n.type)) || /^(radio|checkbox)$/.test(role)) {
           const s = document.createElement('span');
+          s.setAttribute('data-control', '1');
           s.append(`${n.checked || n.getAttribute('aria-checked') === 'true' ? '☑' : '☐'} ${t === 'input' ? '' : n.textContent.trim()} `);
           return s;
         }
@@ -1545,6 +1546,7 @@ async function extract() {
           if (!v) return null;
           const s = document.createElement('span');
           s.setAttribute('data-ctl', '1');
+          s.setAttribute('data-control', '1');
           s.textContent = ` ${v} `;
           return s;
         }
@@ -1652,7 +1654,7 @@ async function extract() {
     for (const el of [root, ...root.querySelectorAll('*')]) {
       if (el.closest('svg')) continue;
       for (const at of [...el.attributes]) {
-        if (/^(href|src|alt|colspan|rowspan|start|data-(ui|border|justify|align|grow|size|tone|math|display|gap))$/.test(at.name)) continue;
+        if (/^(href|src|alt|colspan|rowspan|start|data-(ui|border|justify|align|grow|size|tone|math|display|gap|control))$/.test(at.name)) continue;
         if (at.name === 'style' && el.hasAttribute('data-ui')) continue;
         const keep = at.name === 'class' ? at.value.split(/\s+/).filter((x) => /^(gr-ui|language-.+)$/.test(x)).join(' ') : '';
         if (keep) el.setAttribute('class', keep); else el.removeAttribute(at.name);
@@ -1840,7 +1842,9 @@ async function extract() {
       if (isUi && hits.length) {
         const a = Math.min(...hits), z = Math.max(...hits), region = blocks.slice(a, z + 1);
         cur = Math.max(cur, z);
-        if (region.some((b) => /data-ui="(quiz|opt)"/.test(b.raw))) continue; // can be answered in the reader, as it is
+        // Keep one slot for the live renderer. Merging its current controls
+        // into the initial program here would duplicate values on each refresh.
+        if (region.some((b) => /data-ui="(quiz|opt)"/.test(b.raw))) continue;
         const rp = region.map((b) => b.plain).join(' '), rn = region.map((b) => b.n).join(''), rw = wordsOf(rp), nums = countNums(rp);
         const moved = [...countNums(segs.map((s) => s.t).join(' '))].some(([n, k]) => k > (nums.get(n) || 0));
         const miss = segs.filter((s) => (s.n.length < 4 ? ![...wordsOf(s.t)].every((x) => rw.has(x)) : !hasText(s.n, rn)));
@@ -2377,7 +2381,7 @@ async function extract() {
       // Prompts with no answer at all, while the page shows some: read it from there.
       if (turns.some((t) => t.answers.length || t.extras?.length) || (turns.length && !pageTurns().some((l) => l.nodes.length))) {
         const content = chatDoc('ChatGPT', j.title || 'ChatGPT conversation', turns);
-        return { kind: 'markdown', chat: 'ChatGPT', title: j.title || title(), url: location.href, content, text: content.length, streaming: stillWriting(), dbg: gptDbg };
+        return { kind: 'markdown', chat: 'ChatGPT', turnIds: turns.map((t) => t.ids || []), title: j.title || title(), url: location.href, content, text: content.length, streaming: stillWriting(), dbg: gptDbg };
       }
     } catch (e) { gptDbg = { api: String(e?.message || e).slice(0, 60) }; }
   }
@@ -2510,7 +2514,7 @@ async function extract() {
       if (turns.some((t) => t.answers.length || t.extras?.length)) {
         const name = j.name || title().replace(/\s*[-|·]\s*Claude$/i, '');
         const content = chatDoc('Claude', name || 'Claude conversation', turns);
-        return { kind: 'markdown', chat: 'Claude', title: name || title(), url: location.href, content, text: content.length, streaming: stillWriting(), dbg: gptDbg };
+        return { kind: 'markdown', chat: 'Claude', turnIds: turns.map((t) => t.ids || []), title: name || title(), url: location.href, content, text: content.length, streaming: stillWriting(), dbg: gptDbg };
       }
     } catch (e) { gptDbg = { api: String(e?.message || e).slice(0, 60) }; }
   }

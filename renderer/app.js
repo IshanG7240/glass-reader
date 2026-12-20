@@ -1088,13 +1088,18 @@ answerNotice.querySelector('button').onclick = () => {
 
 // Keep the existing scroller and unchanged blocks, including live selections,
 // loaded pictures and controls. A changed heading needn't replace the whole chat.
-function refreshView() {
+function refreshView(previousBlocks) {
   const article = stage.querySelector('article.doc');
   if (!article) return setMode(S.mode);
   const next = document.createElement('template');
   next.innerHTML = st.html;
   const old = [...article.children], fresh = [...next.content.children];
   for (let i = 0; i < fresh.length; i++) {
+    // The mounted copy may have advanced beyond the stored snapshot.
+    // Leave it in place when this block's serialized source is unchanged.
+    const block = fresh[i].dataset.b;
+    if (block && old[i]?.dataset.b === block && old[i].querySelector('[data-widget]') &&
+        previousBlocks[block]?.html === st.doc.blocks[block]?.html) continue;
     if (!old[i]) article.append(fresh[i]);
     else if (!old[i].isEqualNode(fresh[i])) old[i].replaceWith(fresh[i]);
   }
@@ -1122,7 +1127,7 @@ async function updateFile(f) {
     const pos = mode.sc ? probeBlock(mode.readY()) ?? st.pos : st.pos;
     const was = { blocks: st.doc.blocks, pos, top: blockEl(pos)?.getBoundingClientRect().top, playing: st.playing,
       chunk: st.chunk - chunkForBlock(pos),
-      checked: [...stage.querySelectorAll('.gr-ui input')].map((x) => x.checked) };
+      checked: [...stage.querySelectorAll('.gr-ui:not([data-widget]) input')].map((x) => x.checked) };
     await loadDoc(doc, f, null, (bs) => {
       const a = turnsOf(was.blocks), b = turnsOf(bs);
       a.forEach((i, k) => { if (was.blocks[i].open && b[k] != null) bs[b[k]].open = true; }); // unfolded prompts stay so
@@ -1137,7 +1142,7 @@ async function updateFile(f) {
     }
     const now = blockEl(st.pos)?.getBoundingClientRect().top;
     if (mode.sc && was.top != null && now != null && st.doc.blocks[st.pos].text === was.blocks[was.pos].text) mode.sc.scrollTop += now - was.top;
-    [...stage.querySelectorAll('.gr-ui input')].forEach((x, i) => { if (was.checked[i]) x.checked = true; });
+    [...stage.querySelectorAll('.gr-ui:not([data-widget]) input')].forEach((x, i) => { if (was.checked[i]) x.checked = true; });
     if (was.playing) play();
     const more = turnsOf(st.doc.blocks).length - turnsOf(was.blocks).length;
     if (f.chat && !f.streaming && (f.auto || more > 0 || previous.streaming)) answerReady();
@@ -1187,8 +1192,8 @@ async function loadDoc(doc, f, nav = null, place = null) {
     st.back = st.back.slice(-BACK_MAX);
   }
   if (!place) hideAnswer();
+  const previousBlocks = st.doc?.blocks;
   st.file = f;
-  api?.documentChanged?.(f);
   tidyTurns(doc);
   const at = place ? place(doc.blocks) : null;
   st.doc = doc;
@@ -1216,8 +1221,9 @@ async function loadDoc(doc, f, nav = null, place = null) {
   const h = historyEntry(doc, f, isChat, fromClaude);
   st.histId = h?.id || null;
   if (h) hist.record({ ...h, pct: Math.round(st.cum[st.pos] / st.total * 100) });
-  if (place) refreshView();
+  if (place) refreshView(previousBlocks);
   else { await document.fonts.ready; setMode(S.mode); }
+  api?.documentChanged?.(f);
   console.info(`opened "${doc.title}": ${doc.blocks.length} blocks, ${st.chunks.length} chunks, mode ${S.mode}, at block ${st.pos}, ${doc.blocks.filter((b) => b.type === 'table').length} tables, ${doc.blocks.filter((b) => b.type === 'img').length} images`);
   if (place) { /* updateFile says what changed */ }
   else if (f.gaps) toast(`${f.gaps} part${f.gaps > 1 ? 's' : ''} of this chat couldn’t be read · marked in the text`);
@@ -1494,7 +1500,7 @@ stage.addEventListener('click', (e) => {
   const a = e.target.closest('a[href]');
   if (a) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); return; }
   if (getSelection().toString()) return;
-  if (e.target.closest('.gr-ui label, .gr-ui input')) return; // answering a quiz, not turning the page
+  if (e.target.closest('[data-widget], .gr-ui label, .gr-ui input')) return; // answering a quiz, not turning the page
   mode?.click?.(e);
 });
 

@@ -1331,3 +1331,43 @@ body.fetching #turns { visibility: hidden; }
   color: var(--accent); font-weight: 650; cursor: pointer;
 }
 #answer-ready button:hover { background: var(--panel-line); }
+
+/* A disconnected application is always labelled, even in a saved document. */
+.gr-ui[data-widget]::before {
+  align-self: flex-start; font: 550 .81em/1.4 var(--ui); color: var(--fg-dim);
+}
+.gr-ui[data-widget="snapshot"]::before { content: "Read-only snapshot · values may differ from the live chat"; }
+.gr-ui[data-widget="live"]::before { content: "● Live in chat"; color: var(--accent); }
+.gr-ui[data-widget="live"] {
+  gap: .68em; padding: 1em; border: 1px solid var(--panel-line);
+  border-radius: 1em; background: var(--panel); overflow-wrap: anywhere;
+}
+.gr-ui[data-widget="live"] div { min-width: 0; }
+.gr-ui[data-widget] .lw-bold, .gr-ui[data-widget] output { color: var(--fg-strong); font-weight: 650; }
+.gr-ui[data-widget] output { display: block; font-size: 1.3em; font-variant-numeric: tabular-nums; }
+.gr-ui[data-widget] .lw-row { display: flex; align-items: center; gap: .5em; flex-wrap: wrap; }
+.gr-ui[data-widget] .lw-list { display: flex; flex-direction: column; align-items: flex-start; }
+.gr-ui[data-widget] .lw-inert { display: inline-block; margin-right: .6em; color: var(--fg-dim); }
+.gr-ui[data-widget] .lw-current { font-variant-numeric: tabular-nums; color: var(--accent); }
+.gr-ui[data-widget="snapshot"] label:has(input:disabled) { cursor: default; }
+.gr-ui[data-widget="snapshot"] label input:disabled { display: none; }
+.gr-ui[data-widget] .lw-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,11em),1fr)); gap: .8em; }
+.gr-ui[data-widget] button {
+  display: inline-flex; align-items: center; gap: .48em; border: 1px solid transparent;
+  cursor: pointer; font: inherit; color: inherit; background: transparent;
+  margin: .12em; padding: .32em .66em; border-radius: .65em; text-align: left;
+}
+.gr-ui[data-widget] button:hover { background: var(--panel); }
+.gr-ui[data-widget] button:disabled { opacity: .65; cursor: default; }
+.gr-ui[data-widget] button[data-kind="choice"][aria-pressed="true"] {
+  color: var(--accent); background: var(--panel); border-color: var(--panel-line); font-weight: 650;
+}
+.gr-ui[data-widget] button:not([data-kind="choice"])::before {
+  content: ""; display: grid; place-items: center; width: 1.22em; height: 1.22em;
+  border-radius: 50%; border: 1px solid var(--fg-faint); flex: none;
+}
+.gr-ui[data-widget] button:not([data-kind="choice"])[aria-pressed="true"]::before {
+  content: "✓"; color: var(--accent); border-color: var(--accent); font-weight: 750;
+}
+.gr-ui[data-widget] button[data-kind="radio"][aria-pressed="true"]::before { content: "●"; }
+.gr-ui[data-widget] input[type="range"] { width: 100%; accent-color: var(--accent); }

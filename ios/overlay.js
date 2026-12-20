@@ -211,6 +211,8 @@
 
 
   __GR_FOLLOW_UP__
+  __GR_WIDGETS__
+  let widgets;
 
   function build() {
     frame = document.createElement('iframe');
@@ -251,9 +253,11 @@
     try { if (!W.localStorage.getItem('gr:settings')) W.localStorage.setItem('gr:settings', JSON.stringify({ theme: 'glass' })); } catch { /* no storage */ }
 
     const on = (name) => (cb) => { handlers[name] = cb; };
+    widgets = liveWidgets(D);
+    const updateAsk = followUp(D);
     W.reader = {
       inPage: true,
-      documentChanged: followUp(D),
+      documentChanged(f) { updateAsk(f); widgets.start(f); },
       extension: EXTENSION,
       navigate: goRead,
       hide: close, quit: close, ready() {}, log() {},
@@ -385,6 +389,7 @@
   function close() {
     if (!frame) return;
     clearInterval(writingT);
+    widgets?.stop();
     frame.style.display = 'none';
     document.documentElement.style.overflow = '';
     refresh();
@@ -404,7 +409,12 @@
     try { show(); } catch (e) { return fail('showing the reader', e); }
     tab.classList.remove('busy');
     say('');
-    await capture();
+    // The tab owns its parsed document. Reuse it immediately, then check
+    // for new turns quietly. Never save conversation content in shared storage.
+    const cached = W.__gr?.st.file;
+    const resume = !!cached?.chat && cached.url === location.href && !window.getSelection()?.toString().trim();
+    if (resume) widgets.start(cached);
+    await capture({ quiet: resume });
   }
 
   // ---------- history: reading something from another page ----------
@@ -529,7 +539,7 @@
       const { name, body } = toDoc(page);
       // A "captures" path tells the reader a chat is one: open at the latest answer.
       // The address goes along for the reader's history (a chat is found again by it).
-      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, chat: page.chat, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
+      emit('open', { name, data: new TextEncoder().encode(body), path: `/glass-reader/captures/${name}`, url: page.url || location.href, chat: page.chat, turnIds: page.turnIds, update: quiet, auto, streaming: !!page.streaming, gaps: page.dbg?.check?.gaps || 0 });
       if (page.streaming) watchWriting();
     } catch (err) {
       emit('fetchingOff');

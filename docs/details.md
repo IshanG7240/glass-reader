@@ -73,6 +73,23 @@ Needs nothing else installed. Click its toolbar button (or press **Alt+Shift+G**
 
 **Under the hood:** it is the same reader as the iPad userscript (`ios/overlay.js`, built with `extension: true`, which also carries the PDF, Word, EPUB and diagram libraries) with the page reading in `extension/browser/background.js`. Not on Firefox yet.
 
+### Live cards in the browser
+
+The extension and userscript keep the parsed document in the open tab. Reopening the
+same chat shows it immediately while a quiet refresh checks for new messages. Reloading
+the page clears this in-memory copy. Reading history and notes keep their existing storage.
+
+For supported cards, Glass Reader uses the message IDs and visible labels to locate
+the matching component in the original conversation. Changes to a live control go to
+the original page. The page calculates the result. Glass Reader updates only the card
+and reconnects if the site replaces it. Closing the reader disconnects the observers.
+
+Checkboxes, radio buttons, native range sliders and accessible toggle buttons can be
+live. Shared links, ambiguous matches, inaccessible frames and unsupported visual
+components can only provide a snapshot or a notice. A snapshot can contain the
+initial values instead of your current settings. Local quizzes with an answer key
+still work independently. No new network service or browser permission is needed.
+
 ### How a page is read
 
 The rule: what's on screen wins, and nothing goes missing without a word.

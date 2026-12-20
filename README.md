@@ -21,6 +21,9 @@ away. Just the text, in good type, with maths, tables, code and images intact.
   page shows them now. Other chat sites are recognised too, when they mark who wrote what.
 - **Any web page:** articles (just the article), GitHub READMEs, issues and diffs, Google Docs, and pages made of cards
   and charts.
+- **Live in chat** marks cards connected to the open conversation. Change a supported setting and the original
+  site updates the results. A **Read-only snapshot** can show earlier values. Check the original chat before
+  relying on those numbers.
 - **Ask** (press **/**) in the browser reader opens a follow-up box for the current ChatGPT, Claude or Gemini conversation. Press Enter to send, Shift+Enter for a new line or Esc to keep your draft and close the box. Shared chats are read-only.
 - **Refresh** (**C**, or the button) reads the page again and keeps your place.
 - **Files:** PDF, EPUB, Word, Markdown, HTML, text.

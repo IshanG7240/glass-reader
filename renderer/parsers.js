@@ -252,6 +252,13 @@ function sanitizeUI(src) {
       box.textContent.trim() && !box.querySelector('[data-ui="box"]'));
     if (badge) badge.dataset.step = 'number';
   }
+  // An option in an application needs its source runtime. A self-contained
+  // quiz has its own answer key and can still be completed offline.
+  if (!root.matches('[data-ui="quiz"]') && !root.querySelector('[data-ui="quiz"]') &&
+      (root.querySelector('input') || src.querySelector('[data-control]'))) {
+    root.dataset.widget = 'snapshot';
+    root.querySelectorAll('input').forEach((el) => { el.disabled = true; });
+  }
   return root.outerHTML;
 }
 

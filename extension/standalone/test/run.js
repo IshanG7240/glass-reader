@@ -230,6 +230,58 @@ async function followUpTest(c, session, name) {
   if (result[0] !== '1' || result[1] !== prompt || result[2] || !result[3]) throw Error('follow-up failed ' + JSON.stringify(result));
 }
 
+// Use trusted pointer events. Only the simulated website knows how to
+// calculate these results. Every interaction replaces the site's entire card.
+async function experimentTest(c, s) {
+  const read = (code) => evaluate(c, s, `(() => {
+    const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument;
+    const cards = [...d.querySelectorAll('#stage [data-widget]')];
+    const card = cards[1];
+    ${code}
+  })()`);
+  const inspect = async (expected) => {
+    const result = await read(`return cards.map((n) => [n.dataset.widget, ...[...n.querySelectorAll('output')].map((x) => x.textContent)]);`);
+    if (JSON.stringify(result) !== JSON.stringify([['live','450','3'],expected])) throw Error('unexpected widget state ' + JSON.stringify(result));
+  };
+  await inspect(['live','450','3']);
+  await read(`window.staticPassage = d.querySelector('.doc p');
+    window.unchanged = cards[0].firstElementChild;
+    card.scrollIntoView({block:'center'});`);
+  const click = async (label) => {
+    const point = await read(`
+      const button = [...card.querySelectorAll('button')].find((n) => (n.getAttribute('aria-label') || n.textContent).trim() === ${JSON.stringify(label)});
+      if (!button) throw Error('Missing control');
+      const b = button.getBoundingClientRect();
+      return { x: b.x + b.width/2, y: b.y + b.height/2 };
+    `);
+    for (const type of ['mousePressed','mouseReleased']) await c.send('Input.dispatchMouseEvent', { type, ...point, button:'left',clickCount:1 },s);
+    await sleep(350);
+  };
+  await click('Dynamic discovery');
+  await inspect(['live','600','4']);
+  await click('100');
+  await inspect(['live','1200','4']);
+  await click('2');
+  await inspect(['live','2400','8']);
+  await read("card.querySelector('input[type=range]').focus()");
+  await c.send('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'ArrowRight', code:'ArrowRight', windowsVirtualKeyCode:39 },s);
+  await sleep(350);
+  await inspect(['live','3200','8']);
+  if (!await read(`return window.staticPassage === d.querySelector('.doc p') && window.unchanged === cards[0].firstElementChild;`)) throw Error('replaced unrelated content');
+  await read(`document.querySelector('#experiment-2 button').click()`);
+  await sleep(300);
+  await inspect(['live','2400','6']);
+  await read(`window.detached = document.querySelector('#experiment-2'); window.container = window.detached.parentElement; window.detached.remove();`);
+  await sleep(300);
+  if (!await read(`return card.dataset.widget === 'snapshot' && !card.querySelector('button:enabled');`)) throw Error('stale controls remained active');
+  await read('window.duplicate = window.detached.cloneNode(true); window.container.append(window.detached, window.duplicate)');
+  await sleep(400);
+  if (!await read("return card.dataset.widget === 'snapshot'")) throw Error('ambiguous source became interactive');
+  await read('window.duplicate.remove()');
+  await sleep(500);
+  await inspect(['live','2400','6']);
+}
+
 const STATE = `(() => {
   const f = document.querySelector('iframe[aria-label="Glass Reader"]');
   const D = f?.contentDocument;
@@ -300,11 +352,23 @@ async function main() {
         state = await evaluate(c, s, STATE);
         const shot = await c.send('Page.captureScreenshot', { format: 'png' }, s);
         fs.writeFileSync(path.join(OUT, `${name}.png`), Buffer.from(shot.data, 'base64'));
+        if (name === 'live-experiment') await experimentTest(c, s);
         if (['chatgpt-now', 'claude-now', 'gemini', 'chatgpt-share'].includes(name)) await followUpTest(c, s, name);
         // The button again puts it away.
         await evaluate(c, bg, click);
         await sleep(800);
         state.closed = await evaluate(c, s, `document.querySelector('iframe[aria-label="Glass Reader"]').style.display === 'none'`);
+        if (name === 'live-experiment') {
+          await evaluate(c, s, "document.querySelector('#experiment-2 button').click()");
+          await evaluate(c, bg, click);
+          await sleep(1500);
+          const restored = await evaluate(c, s, `(() => {
+            const d = document.querySelector('iframe[aria-label="Glass Reader"]').contentDocument;
+            return d.querySelector('.doc p') === window.staticPassage &&
+              d.querySelectorAll('[data-widget="live"]')[1]?.querySelector('output')?.textContent === '3200';
+          })()`);
+          if (!restored) throw Error('Reopen did not preserve static content and reconnect the live card');
+        }
       } catch (e) { logs.push('harness: ' + String(e.message || e).slice(0, 300)); }
       logs.push(...F.live.problems(name, state.text || '', state));
       delete state.text;

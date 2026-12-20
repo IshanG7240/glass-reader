@@ -121,8 +121,61 @@ ${['1900', '1950', '2000', '2050'].map((y) => `<div>In the years around ${y} the
 <article style="display:none">${['method', 'history', 'licence', 'glossary', 'update'].map((t) => para(`hidden ${t}`) + para(`closed ${t}`)).join('')}</article></main>`);
 
 const G1 = '33333333-aaaa-4bbb-8ccc-000000000001', G2 = '33333333-aaaa-4bbb-8ccc-000000000002';
+// The stored program has a stale total. The site replaces its entire card
+// on every click. Two turns deliberately have the same labels and title.
+const G3 = '33333333-aaaa-4bbb-8ccc-000000000003';
+const experiment = gptConversation('Experiment explorer');
+const intro = 'Choose the settings below to calculate the total number of agent runs.';
+const variants = ['Bash only', 'Typed tools', 'Hybrid setup', 'Dynamic discovery'];
+const experimentSource = `<card><title>Experimental design explorer</title>
+<text>Harness variants</text>
+<checkbox-group>${variants.map((x) => '<checkbox label="' + x + '"/>').join('')}</checkbox-group>
+<text>Models</text><radio-group><radio label="1"/><radio label="2"/></radio-group>
+<text>Benchmark tasks</text><segmented-control value={50}/>
+<text>Repetitions per task</text><text>Total agent runs</text><title>1,350</title>
+<text>Experimental configurations</text><title>9</title></card>`;
+for (const i of [1, 3]) experiment.mapping[ids[i]].message.content.parts = [intro + '\n\n' + experimentSource + '\n\n' + OUTRO];
+const explorerChat = page('Experiment explorer', `<main>${[0, 2].map((i) => `<div data-message-author-role="user" data-message-id="${ids[i]}">${i ? ASK2 : ASK1}</div>
+<div data-message-author-role="assistant" data-message-id="${ids[i+1]}"><p>${intro}</p><section id="experiment-${i}"></section><p>${OUTRO}</p></div>`).join('')}</main>` + script(`
+for (const i of [0,2]) {
+  const selected = [true,true,true,false];
+  let models = 1, tasks = 50, repetitions = 3;
+  function render() {
+    const root = document.createElement('section');
+    root.id = 'experiment-' + i;
+    root.style.cssText = 'border:1px solid gray;padding:16px';
+    function add(tag, text) { const el=document.createElement(tag); el.textContent=text; root.append(el); return el; }
+    add('h3','Experimental design explorer'); add('div','Harness variants');
+    ${JSON.stringify(variants)}.forEach((x,j) => {
+      const b=add('button',x); b.setAttribute('role','checkbox'); b.setAttribute('aria-checked',selected[j]);
+      b.onclick=()=>{selected[j]=!selected[j];render();};
+    });
+    add('div','Models');
+    for (const n of [1,2]) {
+      const label = add('label', String(n)), b = document.createElement('input');
+      b.type='radio'; b.name='models'+i; b.checked=models===n; label.prepend(b);
+      b.onchange=()=>{models=n;render();};
+    }
+    add('div','Benchmark tasks');
+    for(const n of [20,50,100,200]) {
+      const b=add('button',String(n)); b.setAttribute('aria-pressed',tasks===n);
+      b.onclick=()=>{tasks=n;render();};
+    }
+    add('div','Repetitions per task');
+    const range=add('input',''); range.type='range'; range.min=1; range.max=5; range.value=repetitions;
+    range.oninput=()=>{repetitions=Number(range.value);render();};
+    const configs = selected.filter(Boolean).length * models;
+    add('div','Total agent runs'); add('output',String(configs*tasks*repetitions));
+    add('div','Experimental configurations'); add('output',String(configs));
+    document.getElementById(root.id).replaceWith(root);
+  }
+  render();
+}
+`));
 exports.routes = {
   'chatgpt.com': [
+    { match: new RegExp('^/c/' + G3), body: explorerChat },
+    { match: new RegExp('^/backend-api/conversation/' + G3 + '$'), body: experiment },
     { match: new RegExp(`^(?:/g/g-p-demo-project)?/c/${G1}`), body: gptNow },
     { match: new RegExp(`^/c/${G2}`), body: gptRenamed },
     { match: new RegExp(`^/backend-api/conversation/(${G1}|${G2})$`), body: gptConversation('Disk split') },
@@ -135,6 +188,7 @@ exports.routes = {
 exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine], ['board.example', discussion], ['rain.example', explorer]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
 const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['327 GB', '60 GiB', 'All checks are done', 'Copy'], once: ['Unused sectors: 0', 'Delta: -2.5 GiB', '247 GB', INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
 exports.cases = {
+  'live-experiment': { url: 'https://chatgpt.com/c/' + G3, turns: 2, text: ['450', 'Dynamic discovery', 'Benchmark tasks'], absent: ['1,350'] },
   'chatgpt-now': { url: `https://chatgpt.com/g/g-p-demo-project/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first', 'Showing: Revised', 'Binary units', 'Backups: on', '42 GB'], absent: ['hidden-secret', 'Decimal units', ...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
   'chatgpt-renamed': { url: `https://chatgpt.com/c/${G2}`, turns: 2, ...GPT_TEXT, absent: [...GPT_TEXT.absent, 'Another chat'] },
   'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'Training map', 'twenty-one kilometres'], imgs: 2, exactImgs: 2 },
