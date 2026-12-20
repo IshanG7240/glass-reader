@@ -4,3 +4,4 @@ ios/test/out/
 extension/standalone/test/out/
 .claude/
 *.log
+findings/
