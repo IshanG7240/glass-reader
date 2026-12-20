@@ -549,6 +549,18 @@ body.dark .gr-ui { --t-success: #5fd395; --t-danger: #ff7c83; --t-warning: #f3b5
 .gr-ui [data-ui="row"][data-justify="around"] { justify-content: space-around; }
 .gr-ui [data-ui="cell"] { min-width: 0; display: flex; flex-direction: column; gap: 0.4em; }
 .gr-ui [data-ui="cell"][data-grow] { flex: 1 1 11em; }
+/* Reserve one compact column for the number, even when the description wraps. */
+.gr-ui [data-ui="cell"][data-size="step"] {
+  flex: 0 0 2.35em; align-self: stretch; font-variant-numeric: tabular-nums;
+  text-align: center; white-space: nowrap;
+}
+.gr-ui [data-size="step"] + [data-ui="cell"] { flex: 1 1 0; overflow-wrap: anywhere; }
+.gr-ui [data-size="step"] [data-ui="box"] { width: 100%; padding: 0; }
+.gr-ui [data-size="step"] [data-step="number"] {
+  height: 2.35em; justify-content: center; align-items: center; border-radius: .75em;
+}
+.gr-ui [data-size="step"] > [data-ui="box"]:has(> [data-ui="divider"]) { flex: 1; }
+.gr-ui [data-size="step"] [data-ui="divider"] { width: 1px; align-self: center; flex: 1; }
 /* A logo or picture beside text: a small icon, the size the chat showed it. */
 .gr-ui [data-ui="cell"][data-size="thumb"] { flex: none; width: 2.6em; }
 .gr-ui [data-ui="cell"][data-size="thumb"] :is(img, .pic) { width: 2.6em; height: 2.6em; max-height: none; object-fit: cover; border-radius: 0.5em; margin: 0; }

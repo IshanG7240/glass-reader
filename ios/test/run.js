@@ -92,6 +92,12 @@ async function run(name, url, [w, h]) {
       head: doc?.blocks.find((b) => b.anchor?.startsWith('gr-turn'))?.text,
       text: f?.contentDocument.querySelector('.doc')?.textContent || '',
       count: doc && doc.blocks.reduce((m, b) => (m[b.type] = (m[b.type] || 0) + 1, m), {}),
+      rows: [...(f?.contentDocument.querySelectorAll('.gr-ui [data-ui="row"]') || [])]
+        .filter((r) => /^(01|02|Control group)$/.test(r.firstElementChild?.textContent.trim()))
+        .map((r) => [...r.children].map((el) => {
+          const { width, x, y } = el.getBoundingClientRect();
+          return [width, x, y].map(Math.round);
+        })),
       quiz: f ? f.contentDocument.querySelectorAll('.gr-ui input[type=radio]').length : 0,
       types: doc && Object.entries(doc.blocks.reduce((m, b) => (m[b.type] = (m[b.type] || 0) + 1, m), {})).map(([k, v]) => k + ':' + v).join(' '),
       math: f?.contentDocument.querySelectorAll('.katex').length,
@@ -168,6 +174,11 @@ app.whenReady().then(async () => {
       const bad = F.live.problems(site, state.text || '', { imgs: state.imgs, ui: state.ui });
       if (site === 'claude-now' && !/img +data:image\/gif[^\n]*Route\nimg +data:image\/png[^\n]*\np +.*Training map/.test(state.dump)) {
         bad.push('Expected the route photo, live chart and map notice in page order');
+      }
+      if (site === 'chatgpt-now') {
+        const rows = state.rows || [];
+        if (rows.length !== 3 || rows.slice(0, 2).some(([a,b]) => !b || a[0] > 60 || a[0] < 24 || b[1] - a[1] > 80 || a[2] !== b[2])) bad.push('Expected compact step markers beside the text');
+        if (rows[2] && Math.abs(rows[2][0][0] - rows[2][1][0]) > 1) bad.push('Unequal comparison cells');
       }
       if (state.refresh && state.refresh !== 'ok') bad.push(`refresh: ${state.refresh}`);
       errors.push(...bad);

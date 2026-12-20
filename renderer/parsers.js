@@ -237,6 +237,21 @@ function sanitizeUI(src) {
   if (ok.length) root.setAttribute('style', ok.map(([p, x]) => `${p}:${x}`).join(';'));
   // Empty paragraphs and wrappers Markdown left behind take no space.
   root.querySelectorAll('p').forEach((p) => { if (!p.textContent.trim() && !p.querySelector('img, input, .gr-math')) p.remove(); });
+  // Both API and live captures can wrap a small step number in a growing
+  // column. Detect it after Markdown wrappers have been resolved.
+  const rows = root.matches('[data-ui="row"]') ? [root] : [];
+  rows.push(...root.querySelectorAll('[data-ui="row"]'));
+  for (const row of rows) {
+    if (row.children.length !== 2) continue;
+    const [marker, detail] = row.children;
+    if (!marker.matches('[data-ui="cell"]') || !detail.matches('[data-ui="cell"]')) continue;
+    if (!/^\d{1,3}[.)]?$/.test(marker.textContent.trim()) || marker.querySelector('img, input, table')) continue;
+    if (!detail.querySelector('[data-ui="title"], strong') && detail.textContent.trim().length < 12) continue;
+    marker.dataset.size = 'step';
+    const badge = [...marker.querySelectorAll('[data-ui="box"]')].find((box) =>
+      box.textContent.trim() && !box.querySelector('[data-ui="box"]'));
+    if (badge) badge.dataset.step = 'number';
+  }
   return root.outerHTML;
 }
 

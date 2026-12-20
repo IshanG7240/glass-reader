@@ -35,6 +35,12 @@ const ASK1 = 'How should I split the disk between the two systems?', ASK2 = 'And
 const INTRO = 'Give each system the space its own programs need, and leave some of the disk unassigned for later.';
 const OUTRO = 'You can move the border again afterwards, though it takes a restart and some waiting.';
 const CHECKS = ['Back up everything you would miss.', 'Plug the laptop into the mains.', 'Write down the recovery key before anything else.'];
+// Narrow number markers beside prose, followed by a genuine comparison row.
+const STEPS = `<stack>
+<row gap={3}><box background="tertiary" align="center" radius="full"><text>01</text></box><box flex={1}><title>Read the first paper</title><caption>Start with the simplest experiment and review its assumptions.</caption></box></row>
+<row gap={3}><stack><box background="tertiary" align="center" radius="full"><text>02</text></box><divider/></stack><box><title>Build a small prototype</title><caption>Compare your results with the original study.</caption></box></row>
+<row><box background="secondary"><text>Control group</text></box><box background="secondary"><text>Test group</text></box></row>
+</stack>`;
 const gptConversation = (title) => {
   const mapping = { root: { message: null, parent: null } };
   let parent = 'root';
@@ -43,7 +49,7 @@ const gptConversation = (title) => {
   // The last part is of a kind no reader has seen.
   add(ids[1], 'assistant', [`${INTRO}\n\n${CARD_SRC}\n\n${OUTRO}\n\nEstimated remaining capacity after installation is 327 GB.`, { content_type: 'fancy_note', title: 'Rule of thumb', text: 'Keep a fifth of every disk empty.' }, { content_type: 'capacity_report', rows: [{ label: 'Unused sectors', value: 0 }, { label: 'Delta', value: -2.5, unit: 'GiB' }] }]);
   add(ids[2], 'user', [ASK2]);
-  add(ids[3], 'assistant', [`${CHECKS.map((c) => `- ${c}`).join('\n')}\n\n{@body const [ok,setOk]=DIL.useState(false)}\n{#if ok}\n<text>All checks are done already.</text>\n{:else}\n<text>Three checks are still open.</text>\n{/if}`]);
+  add(ids[3], 'assistant', [`${CHECKS.map((c) => `- ${c}`).join('\n')}\n\n{@body const [ok,setOk]=DIL.useState(false)}\n{#if ok}\n<text>All checks are done already.</text>\n{:else}\n<text>Three checks are still open.</text>\n{/if}\n\n${STEPS}`]);
   return { title, current_node: parent, mapping };
 };
 const checksHtml = `<ul>${CHECKS.map((c) => `<li>${c}</li>`).join('')}</ul><div>Three checks are still open.</div>`;
