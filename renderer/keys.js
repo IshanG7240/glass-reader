@@ -40,6 +40,7 @@ export const KEYMAP = [
       { show: ['⌫', '·', '⇧⌫'], label: 'Back · forward between documents' },
       { show: ['O'], label: 'Open a file', on: ['linux', 'windows', 'android', 'web', 'userscript', 'extension'] },
       { show: ['C'], label: 'Claude Code sessions', on: ['linux', 'windows'] },
+      { show: ['/'], label: 'Ask a follow-up in the current chat', on: ['userscript', 'extension'] },
       { show: ['C'], label: 'Read the page again (a chat that has grown)', on: ['userscript', 'extension'] },
       { show: ['N'], label: 'Claude’s new answer, when one is waiting', on: ['linux', 'windows'] },
     ],

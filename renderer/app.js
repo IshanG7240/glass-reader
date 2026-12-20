@@ -1448,6 +1448,17 @@ addEventListener('keydown', (e) => {
   }
   if (k === '?') return ACT.help();
   if (!$('#help').hidden) $('#help').hidden = true; // any other key puts the sheet away and does its thing
+  if (k === '/' && api?.inPage && !e.isComposing && !e.target.isContentEditable) {
+    const ask = $('#v-ask');
+    if (ask && !ask.hidden) {
+      e.preventDefault();
+      if (!e.repeat) {
+        if (ask.getAttribute('aria-expanded') === 'true') $('#next-prompt').focus();
+        else ask.click();
+      }
+      return;
+    }
+  }
   if (lower === 'r') { e.preventDefault(); return hist.open(); }
   if (lower === 'm') return notes.toggle();
   if (lower === 's' && notes.hasSelection()) { e.preventDefault(); return notes.addSelection(); }

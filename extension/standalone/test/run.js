@@ -136,7 +136,19 @@ async function followUpTest(c, session, name) {
     form.id = 'fixture-editor';
     const field = document.createElement('div');
     field.contentEditable = 'true';
-    if (${gpt}) field.id = 'prompt-textarea'; else field.className = 'ProseMirror';
+    if (${gpt}) {
+      if (!location.pathname.startsWith('/g/g-p-demo-project/c/')) throw Error('expected a project');
+      form.dataset.type = 'unified-composer';
+      field.setAttribute('role', 'textbox');
+      field.setAttribute('contenteditable', 'plaintext-only');
+      const mirror = document.createElement('textarea');
+      mirror.id = 'prompt-textarea';
+      mirror.style.opacity = '0';
+      const search = document.createElement('textarea');
+      search.value = 'unrelated search';
+      search.id = 'fixture-search';
+      document.body.append(search, mirror);
+    } else field.className = 'ProseMirror';
     field.textContent = 'existing draft';
     const button = document.createElement('button');
     button.type = 'button';
@@ -160,9 +172,10 @@ async function followUpTest(c, session, name) {
       answer.textContent = 'Here is the next answer from the offline test.';
       document.querySelector('main').append(user, answer);
     };
-    ask.click();
-    input.focus();
+    d.defaultView.focus();
   `);
+  await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: '/', code: 'Slash', windowsVirtualKeyCode: 191 }, session);
+  if (!await run("return d.activeElement === input && !d.querySelector('#follow-up').hidden")) throw Error('Ask shortcut did not focus the prompt');
   const prompt = gem ? 'Another example, please.\nUse a table.' : 'Please continue with another example.';
   await c.send('Input.insertText', { text: prompt }, session);
   if (gpt) {
@@ -192,6 +205,7 @@ async function followUpTest(c, session, name) {
   }
   if (gpt) {
     const issue = await run(`
+      if (document.querySelector('#fixture-search').value !== 'unrelated search' || document.querySelector('#prompt-textarea').value) return 'typed into unrelated input';
       const { sc, top, text, focused } = window.reading;
       if (!sc.isConnected || Math.abs(sc.scrollTop - top) > 1) return 'reading position moved';
       if (!text || text !== d.getSelection().toString()) return 'selection lost';

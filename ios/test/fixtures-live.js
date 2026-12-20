@@ -117,7 +117,7 @@ ${['1900', '1950', '2000', '2050'].map((y) => `<div>In the years around ${y} the
 const G1 = '33333333-aaaa-4bbb-8ccc-000000000001', G2 = '33333333-aaaa-4bbb-8ccc-000000000002';
 exports.routes = {
   'chatgpt.com': [
-    { match: new RegExp(`^/c/${G1}`), body: gptNow },
+    { match: new RegExp(`^(?:/g/g-p-demo-project)?/c/${G1}`), body: gptNow },
     { match: new RegExp(`^/c/${G2}`), body: gptRenamed },
     { match: new RegExp(`^/backend-api/conversation/(${G1}|${G2})$`), body: gptConversation('Disk split') },
   ],
@@ -129,7 +129,7 @@ exports.routes = {
 exports.sites = Object.fromEntries([['sprout.example', otherChat], ['solar.example', dashboard], ['craft.example', magazine], ['board.example', discussion], ['rain.example', explorer]].map(([h, body]) => [h, { headers: CSP, routes: [{ match: /^\/$/, body }] }]));
 const GPT_TEXT = { text: [INTRO, OUTRO, '140', 'Share: 7 (1 to 12)', 'Keep a fifth of every disk empty', CHECKS[2], 'Three checks are still open'], absent: ['327 GB', '60 GiB', 'All checks are done', 'Copy'], once: ['Unused sectors: 0', 'Delta: -2.5 GiB', '247 GB', INTRO, OUTRO, 'Linux side', 'Planned split', 'Keep a fifth', CHECKS[0], 'Three checks are still open'], imgs: 1, ui: 1 };
 exports.cases = {
-  'chatgpt-now': { url: `https://chatgpt.com/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first', 'Showing: Revised', 'Binary units', 'Backups: on', '42 GB'], absent: ['hidden-secret', 'Decimal units', ...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
+  'chatgpt-now': { url: `https://chatgpt.com/g/g-p-demo-project/c/${G1}`, turns: 3, ...GPT_TEXT, text: [...GPT_TEXT.text, 'Windows goes first', 'Showing: Revised', 'Binary units', 'Backups: on', '42 GB'], absent: ['hidden-secret', 'Decimal units', ...GPT_TEXT.absent, 'Thought about the disk'], refresh: true },
   'chatgpt-renamed': { url: `https://chatgpt.com/c/${G2}`, turns: 2, ...GPT_TEXT, absent: [...GPT_TEXT.absent, 'Another chat'] },
   'claude-now': { url: `https://claude.ai/chat/${CLAUDE}`, turns: 1, text: [C1, C2, 'Longest run'], absent: ['one by one'], once: [C1, C2, 'Training map', 'twenty-one kilometres'], imgs: 2, exactImgs: 2 },
   'other-chat': { url: 'https://sprout.example/', turns: 2, text: ['When do I plant the beans', 'After the last frost', 'Two weeks later', '100 GiB', '(1 to 12)'], absent: ['Regenerate', 'Pricing'], once: ['After the last frost', 'Linux side'], imgs: 2, ui: 1 },

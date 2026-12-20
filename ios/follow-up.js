@@ -4,8 +4,8 @@
     const sites = {
       ChatGPT: {
         host: /^(chatgpt\.com|chat\.openai\.com)$/, path: /\/c\/[\w-]+\/?$/,
-        editor: '#prompt-textarea[contenteditable="true"], textarea#prompt-textarea',
-        send: 'button[data-testid="send-button"], button[aria-label="Send prompt" i]',
+        editor: '#prompt-textarea, [data-testid="prompt-textarea"], [data-testid="composer-input"], textarea[name="prompt-textarea"]',
+        send: 'button[data-testid="send-button"], button[aria-label="Send prompt" i], button[aria-label="Send message" i], button[aria-label="Send" i], button[data-testid="composer-submit-button"]',
       },
       Claude: {
         host: /^claude\.ai$/, path: /^\/chat\/[\w-]+\/?$/,
@@ -21,6 +21,7 @@
     const ask = D.createElement('button');
     ask.id = 'v-ask';
     ask.textContent = 'Ask';
+    ask.setAttribute('aria-keyshortcuts', '/');
     ask.hidden = true;
     ask.setAttribute('aria-expanded', 'false');
     ask.setAttribute('aria-controls', 'follow-up');
@@ -56,6 +57,32 @@
       const matches = [...root.querySelectorAll(selector)].filter(visible);
       return matches.length === 1 ? matches[0] : null;
     };
+    // A project can mount a rich editor inside a composer wrapper alongside
+    // a hidden textarea. Avoid matching search, prompt edits or embedded tools.
+    const composer = '#composer-background, #composer-footer-actions, #thread-bottom, [data-type="unified-composer"], [data-testid="composer"], [data-testid="composer-container"], [data-composer]';
+    const findEditor = () => {
+      if (site !== sites.ChatGPT) return one(site.editor);
+      const candidates = [...document.querySelectorAll('textarea, [contenteditable]:not([contenteditable="false"])')].filter((n) => {
+        if (!visible(n) || n.closest('nav, aside, [role="search"], [data-message-author-role], [data-virtualized-turn], [data-message-id], [data-turn-id]')) return false;
+        if (n.localName !== 'textarea' && (!n.isContentEditable || n.parentElement?.isContentEditable)) return false;
+        const rect = n.getBoundingClientRect();
+        return rect.width > 2 && rect.height > 2 && getComputedStyle(n).opacity !== '0';
+      });
+      const ranked = candidates.map((el) => {
+        const form = el.closest('form');
+        const label = ['aria-label', 'placeholder', 'data-placeholder'].map((a) => el.getAttribute(a)).join(' ');
+        const scoped = el.closest(composer) || form?.querySelector('button[data-testid="send-button"], button[aria-label="Send prompt" i]');
+        const score = el.closest(site.editor) ? 4 : scoped ? 3 :
+          /ask (anything|chatgpt)|message chatgpt/i.test(label) ? 2 :
+          el.matches('.ProseMirror, [data-lexical-editor], [role="textbox"][aria-multiline="true"]') &&
+          (form || el.closest('footer, [role=group]')) ? 1 : 0;
+        return { el, score };
+      });
+      const best = Math.max(0, ...ranked.map((x) => x.score));
+      const top = ranked.filter((x) => x.score === best && best);
+      if (top.length > 1) throw Error('Multiple chat inputs found. Close any extra composer and try again.');
+      return top[0]?.el;
+    };
     const value = (el) => (el.localName === 'textarea' ? el.value : el.innerText).replace(/\r\n?/g, '\n').trim();
     const writing = () => document.querySelector(WRITING);
     async function submit(event) {
@@ -72,9 +99,16 @@
       let clicked = false;
       try {
         check();
-        const el = one(site.editor);
-        if (!el || el.disabled || el.readOnly) throw Error('No available chat input. Check the original tab.');
-        const root = el.closest('form') || document;
+        let el = findEditor();
+        for (let i = 0; i < 15 && !el; i++) {
+          await wait(100);
+          check();
+          if (panel.hidden) return;
+          el = findEditor();
+        }
+        if (!el) throw Error('Couldn’t locate the ' + file.chat + ' composer. Your prompt is still here.');
+        if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') throw Error('The chat input is disabled. Try again when it’s ready.');
+        const root = el.closest('form') || (site === sites.ChatGPT && el.closest(composer)) || document;
         if (value(el) || el.querySelector('img, [contenteditable=false]')) throw Error('There’s already a draft in the chat. Your follow-up is saved here.');
         if ([...root.querySelectorAll('input[type=file]')].some((n) => n.files.length) ||
             root.querySelector('[data-testid*="remove-file"], [data-testid*="remove-attachment"], button[aria-label^="Remove attachment" i]')) {
@@ -87,8 +121,8 @@
         } else {
           // Use native editing so ProseMirror and Quill update their internal state.
           const range = document.createRange();
-          range.selectNodeContents(el);
-          range.collapse(false);
+          range.selectNodeContents(el.querySelector('p') || el);
+          range.collapse(true);
           const sel = window.getSelection();
           sel.removeAllRanges();
           sel.addRange(range);
@@ -97,7 +131,7 @@
         for (let i = 0; i < 24; i++) {
           await wait(80);
           check();
-          if (panel.hidden || one(site.editor) !== el || value(el) !== text) break;
+          if (panel.hidden || findEditor() !== el || value(el) !== text) break;
           const button = one(site.send, root);
           if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') continue;
           clicked = true;
@@ -144,7 +178,10 @@
       }
       file = f;
       ask.hidden = !site;
-      if (site) ask.title = panel.querySelector('label').textContent = 'Ask ' + f.chat + ' in this conversation';
+      if (site) {
+        panel.querySelector('label').textContent = 'Ask ' + f.chat + ' in this conversation';
+        ask.title = 'Ask ' + f.chat + ' (/)';
+      }
       ready();
     };
   }
