@@ -7,6 +7,7 @@
 //   VS Code / Cursor  extension/vscode         → a choice of what that window has open:
 //                                                its files, Claude Code sessions, Codex threads
 //   Brave / Chrome    extension/standalone     → the article, GitHub README, or selection
+//   ChatGPT / Codex   desktop app, via its debugging port (bin/chatgpt-app.js)
 // Records can be stale, so at the key press the apps with a socket are asked directly;
 // kitty's record is the fallback. VS Code
 // and the browser are asked for their content over a private Unix socket. Nothing
@@ -28,6 +29,7 @@ const net = require('node:net');
 const path = require('node:path');
 const claude = require('./claude-to-reader.js');
 const codex = require('./codex-to-reader.js');
+const gptApp = require('./chatgpt-app.js');
 
 const CACHE = path.join(os.homedir(), '.cache', 'glass-reader');
 const FOCUS_DIR = path.join(CACHE, 'focus');
@@ -51,6 +53,9 @@ function records() {
   }
   const k = readJSON(path.join(CACHE, 'kitty-focus.json')); // written by the kitty watcher
   if (k && k.pid > 0 && alive(k.pid)) out.push({ ...k, app: 'kitty' });
+  // The ChatGPT / Codex desktop app: no socket, we reach it through its debugging port.
+  const g = gptApp.endpoint();
+  if (g) out.push({ app: 'chatgpt', name: 'ChatGPT', owner: g.pid, cdp: true, focused: false, t: 0 });
   return out;
 }
 
@@ -352,13 +357,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ask the apps with a socket directly. true / false, or null if it can't say (an older
 // extension, or no answer in time).
 async function liveFocus(r) {
+  if (r.cdp) return gptApp.focused();
   if (!r.sock) return null;
   const a = await ask(r.sock, 700, { type: 'focus' });
   return typeof a?.focused === 'boolean' ? a.focused : null;
 }
 
 async function choose(all) {
-  const apps = all.filter((r) => r.sock);
+  const apps = all.filter((r) => r.sock || r.cdp);
   for (let attempt = 0; attempt < 3; attempt++) {
     const live = await Promise.all(apps.map(liveFocus));
     const now = apps.filter((r, i) => live[i] === true).sort(byNewest)[0];
@@ -427,9 +433,11 @@ async function main(args) {
 
   if (!print) claude.launch(['--fetching']); // reader up at once, blank, while we fetch
   const want = desk && { id: desk === '-' ? '' : desk, title: argVal('--title') || '' };
-  const r = desk
-    ? await ask(rec.sock, 48000, { type: 'capture', ...(chatgpt ? { chatgpt: want } : { claude: want }) })
-    : await ask(rec.sock, rec.app === 'browser' ? 23000 : 8000);
+  const r = rec.cdp
+    ? await gptApp.capture()
+    : desk
+      ? await ask(rec.sock, 48000, { type: 'capture', ...(chatgpt ? { chatgpt: want } : { claude: want }) })
+      : await ask(rec.sock, rec.app === 'browser' ? 23000 : 8000);
   log(rec, r);
   if (r.error) {
     if (print) return console.error(`${rec.name || rec.app}: ${r.error}`);

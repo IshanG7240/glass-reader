@@ -1319,6 +1319,8 @@ async function extract() {
     'chatgpt.com': GPT_DOM,
     'chat.openai.com': GPT_DOM,
     'claude.ai': { msg: '[data-testid="user-message"], [data-is-streaming], .font-claude-response, .font-claude-message', role: (n) => (n.matches('[data-testid="user-message"]') ? 'user' : 'assistant'), body: (n) => n, name: 'Claude' },
+    // The ChatGPT / Codex desktop app (app://): its own markup, not chatgpt.com's.
+    'app://-': { msg: '[data-content-search-unit-key$=":user"], [data-markdown-text-style="assistant-message"]', role: (n) => (n.matches('[data-content-search-unit-key]') ? 'user' : 'assistant'), body: (n) => n, name: 'ChatGPT' },
     'gemini.google.com': { msg: 'user-query, model-response', role: (n) => (n.localName === 'user-query' ? 'user' : 'assistant'), body: (n) => n.querySelector('.query-text, message-content') || n, name: 'Gemini' },
   };
   // Any other site that says who wrote each message (many chat apps do, in one of these
@@ -1340,7 +1342,7 @@ async function extract() {
     if (named.some((n) => U.test(said(n))) && named.some((n) => B.test(said(n)))) return { find: () => named, role: (n) => (U.test(said(n)) ? 'user' : 'assistant'), body: (n) => n, name: siteName() };
     return null;
   };
-  const chat = CHATS[location.hostname] || anyChat();
+  const chat = CHATS[location.protocol === 'app:' ? 'app://-' : location.hostname] || anyChat();
   // Messages on the page, outermost, in order.
   const chatNodes = () => {
     if (!chat) return [];
@@ -1628,6 +1630,21 @@ async function extract() {
         sup.append(link);
         el.replaceWith(sup);
       });
+    // ChatGPT's code blocks are a <code> that keeps its line breaks through CSS, not a <pre>:
+    // without a <pre> the reader would run the lines together. Put them in one, with the
+    // language its header names (a diagram's source is recognised by its first word).
+    b.querySelectorAll('code').forEach((c) => {
+      if (c.closest('pre') || !/\n/.test(c.textContent) || !/whitespace-pre/.test(c.className)) return;
+      const text = c.textContent.replace(/\n+$/, '');
+      const head = c.closest('[class*="rounded"]')?.querySelector('[class*="sticky"], .truncate, div > span')?.textContent.trim().toLowerCase() || '';
+      const lang = /^(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|erDiagram|gantt|pie|journey|mindmap|timeline|gitGraph|quadrantChart)\b/.test(text.trim()) ? 'mermaid'
+        : /^[\w+#.-]{1,20}$/.test(head) && !/^(code|plain text|text)$/.test(head) ? head.replace(/^c\+\+$/, 'cpp') : '';
+      const pre = document.createElement('pre'), k = document.createElement('code');
+      if (lang) k.className = `language-${lang}`;
+      k.textContent = text;
+      pre.append(k);
+      (c.closest('[class*="rounded"]') || c).replaceWith(pre);
+    });
     return b;
   };
   // Only what the reader uses: the page's own classes and attributes go.
@@ -2593,7 +2610,7 @@ async function extract() {
       const quote = rest.trim() ? `<blockquote>${rest.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')}</blockquote>` : '';
       return `${i ? '<hr>' : ''}<h2 id="gr-turn-${i + 1}">${esc(head)}</h2>${quote}${t.answers.join('<hr>')}`;
     }).join('');
-    const tt = document.title.replace(/\s*[-|·]\s*(ChatGPT|Claude|Gemini)$/i, '').trim() || `${chat.name} chat`;
+    const tt = (location.protocol === 'app:' && document.querySelector('[aria-current="page"]')?.innerText.trim().split('\n')[0]) || document.title.replace(/\s*[-|·]\s*(ChatGPT|Claude|Gemini)$/i, '').trim() || `${chat.name} chat`;
     const text = turns.reduce((n, t) => n + t.prompt.length + t.answers.join('').length, 0);
     return { kind: 'html', chat: chat.name, title: tt, url: location.href, content: out, text, streaming: stillWriting(), dbg: { ...gptDbg, dom: msgs.length } };
   }
